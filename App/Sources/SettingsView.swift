@@ -50,6 +50,9 @@ struct SettingsView: View {
                          ? "Selalu masuk sebagai client PC (0.3.7-R2). Server khusus HP mungkin menganggapmu pemain PC."
                          : "Masuk sebagai client HP seperti biasa. Nyalakan kalau server menolak pemain HP.")
                         .font(.system(size: 12)).foregroundColor(Neon.textDim)
+                    NeonToggleRow(title: "Model custom 0.3.DL",
+                                  subtitle: "Unduh objek custom dari server saat masuk. Skin custom masih tampil dengan skin dasarnya.",
+                                  isOn: $settings.dlModels)
                 }
 
                 NeonSection(icon: "person.crop.circle.badge.questionmark", title: "Bantuan", subtitle: "Lapor bug & tentang aplikasi") {

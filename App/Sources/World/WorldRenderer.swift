@@ -352,6 +352,18 @@ final class WorldRenderer {
     private func template(_ id: Int32) -> SCNNode? {
         if let c = modelCache[id] { return c }
         var result: SCNNode?
+        if id < 0 {
+            // model custom 0.3.DL: berkas PC yang diunduh dari server, kalau gagal dibaca pakai model dasarnya
+            result = customTemplate(id)
+            if result == nil {
+                var base = 0
+                if SampBridge.dlFiles(forModel: Int(id), dff: nil, txd: nil, base: &base), base >= 0 {
+                    result = template(Int32(base))
+                }
+            }
+            modelCache[id] = result
+            return result
+        }
         if let m = world.index.models[id], let dff = world.img.read(m.name + ".dff") {
             let meshes = DFFReader.read(dff)
             if !meshes.isEmpty {
@@ -364,6 +376,24 @@ final class WorldRenderer {
         }
         modelCache[id] = result
         return result
+    }
+
+    private func customTemplate(_ id: Int32) -> SCNNode? {
+        var dffCrc: UInt32 = 0, txdCrc: UInt32 = 0
+        var base = 0
+        guard SampBridge.dlFiles(forModel: Int(id), dff: &dffCrc, txd: &txdCrc, base: &base),
+              let dff = DLStore.shared.data(dffCrc, kind: 1) else { return nil }
+        let txdKey = String(format: "dl_%08X", txdCrc)
+        if txdCrc != 0, !world.tex.hasCustom(txdKey), let txd = DLStore.shared.data(txdCrc, kind: 2) {
+            world.tex.addCustom(txdKey, PCTxd.read(txd))
+        }
+        let meshes = DFFReader.read(dff)
+        guard !meshes.isEmpty else { return nil }
+        let n = SCNNode()
+        for mesh in meshes {
+            if let g = geometry(mesh, txd: txdKey) { n.addChildNode(SCNNode(geometry: g)) }
+        }
+        return n.childNodes.isEmpty ? nil : (n.childNodes.count == 1 ? n.childNodes[0] : n)
     }
 
     private func geometry(_ m: ModelMesh, txd: String) -> SCNGeometry? {
@@ -442,6 +472,7 @@ final class WorldRenderer {
         guard let device else { return nil }
         var direct: MTLPixelFormat?
         if t.format == .rgb565 { direct = .b5g6r5Unorm }
+        if t.format == .rgba8 { direct = .rgba8Unorm }
         if #available(iOS 16.4, *), useBC {
             if t.format == .dxt1 { direct = .bc1_rgba }
             if t.format == .dxt5 { direct = .bc3_rgba }
@@ -450,7 +481,7 @@ final class WorldRenderer {
             // semua mip langsung ke GPU
             var levels = t.mipCount
             // RGB565 dan BC butuh ukuran minimal tertentu di mip kecil; berhenti sebelum 4x4 untuk BC
-            if fmt != .b5g6r5Unorm {
+            if fmt != .b5g6r5Unorm && fmt != .rgba8Unorm {
                 var l = 0
                 while l < levels && min(t.mipSize(l).w, t.mipSize(l).h) >= 4 { l += 1 }
                 levels = max(1, l)

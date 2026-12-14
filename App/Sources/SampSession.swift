@@ -56,6 +56,7 @@ final class SampSession: ObservableObject {
     @Published var paused = false
     @Published var logs: [String] = []
     @Published var dlModels = 0
+    private var dlExpected = 0
 
     let bridge = SampBridge()
     let map = MapLive()
@@ -85,7 +86,19 @@ final class SampSession: ObservableObject {
         health = 100; armour = 0; money = 0; wanted = 0
         phase = .connecting
         addChat("{00E5FF}Menyambung ke \(server.title) (\(server.key))...")
-        bridge.start(withHost: server.host, port: server.port, nickname: nickname, password: password, pcIdentity: pcIdentity)
+        let dl = UserDefaults.standard.object(forKey: "dl_models") as? Bool ?? true
+        dlExpected = 0
+        DLStore.shared.resetCounters()
+        DLStore.shared.onProgress = { [weak self] done, failed in
+            Task { @MainActor in
+                guard let self, self.dlExpected > 0, done + failed == self.dlExpected else { return }
+                self.addChat(failed == 0
+                    ? "{00E5FF}Model custom server siap (\(done) berkas)."
+                    : "{FFB020}Model custom: \(done) berkas terunduh, \(failed) gagal. Objek yang gagal tampil dengan model dasarnya.")
+                self.dlExpected = 0
+            }
+        }
+        bridge.start(withHost: server.host, port: server.port, nickname: nickname, password: password, pcIdentity: pcIdentity, dlModels: dl)
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
@@ -281,6 +294,13 @@ final class SampSession: ObservableObject {
             tdSelectColor = e.a != 0 ? e.color : nil
         case .dlInfo:
             dlModels = e.a
+            if e.b > 0 {
+                dlExpected = e.b
+                let mb = Double(e.value) / 1024
+                addChat("{00E5FF}Mengunduh \(e.b) berkas model custom server (\(String(format: "%.1f", mb)) MB)...")
+            }
+        case .dlFileUrl:
+            DLStore.shared.enqueue(crc: UInt32(truncatingIfNeeded: e.eventId), kind: e.a, url: e.text)
         case .disconnected:
             let reason = e.text.isEmpty ? "Koneksi terputus." : e.text
             addChat("{FF4D6D}" + reason)

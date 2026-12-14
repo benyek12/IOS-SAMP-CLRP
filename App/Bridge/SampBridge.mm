@@ -11,6 +11,9 @@
 #include "samp_query.h"
 
 extern "C" int benyekDlCount();
+extern "C" void benyekDlMarkHave(uint32_t crc, int kind);
+extern "C" int benyekDlHave(uint32_t crc, int kind);
+extern "C" int benyekDlFiles(int custom, uint32_t *dff, uint32_t *txd, int *base);
 
 using benyek::net::SampClient;
 using benyek::net::SampEvent;
@@ -83,6 +86,7 @@ static SampEventKind kindOf(SampEvent::Type t) {
         case T::ObjectStop: return SampEventKindObjectStop;
         case T::ObjectMaterial: return SampEventKindObjectMaterial;
         case T::RemoveBuilding: return SampEventKindRemoveBuilding;
+        case T::DlFileUrl: return SampEventKindDlFileUrl;
         default: return SampEventKindOther;
     }
 }
@@ -112,7 +116,8 @@ static SampEventKind kindOf(SampEvent::Type t) {
                  port:(NSInteger)port
              nickname:(NSString *)nickname
              password:(NSString *)password
-           pcIdentity:(BOOL)pcIdentity {
+           pcIdentity:(BOOL)pcIdentity
+             dlModels:(BOOL)dlModels {
     [self stop];
     _client = std::make_unique<SampClient>();
     std::mutex *mx = &_logMx;
@@ -122,8 +127,9 @@ static SampEventKind kindOf(SampEvent::Type t) {
         logs->push_back(s);
         while (logs->size() > 400) logs->pop_front();
     });
-    // Model custom 0.3.DL belum bisa ditampilkan tanpa engine 3D: tidak diunduh.
-    _client->setDlDownload(false, false, [](uint32_t, int) { return false; });
+    // Model custom 0.3.DL: masuk sebagai 0.3.DL dulu (server 0.3.7 biasa menolak, lalu disambung ulang
+    // sebagai 0.3.7), berkas yang belum ada di HP diminta alamatnya lalu diunduh aplikasi.
+    _client->setDlDownload(dlModels, dlModels, [](uint32_t crc, int kind) { return benyekDlHave(crc, kind) != 0; });
     // Serial gaya PC hanya dipakai kalau server menolak client HP.
     NSString *serial = [[[NSUUID UUID] UUIDString] stringByReplacingOccurrencesOfString:@"-" withString:@""];
     _client->setPcIdentity(pcIdentity, true, CP([serial uppercaseString]));
@@ -192,6 +198,11 @@ static SampEventKind kindOf(SampEvent::Type t) {
                 om.text = NS(m.text);
                 om.fontColor = m.fontColor;
                 om.backColor = m.backColor;
+                om.size = m.size;
+                om.fontSize = m.fontSize;
+                om.bold = m.bold;
+                om.align = m.align;
+                om.font = NS(m.font);
                 [mats addObject:om];
             }
             o.mats = mats;
@@ -371,6 +382,20 @@ static SampEventKind kindOf(SampEvent::Type t) {
 
 + (NSInteger)customModelCount {
     return benyekDlCount();
+}
+
++ (void)dlMarkHave:(uint32_t)crc kind:(NSInteger)kind {
+    benyekDlMarkHave(crc, static_cast<int>(kind));
+}
+
++ (BOOL)dlFilesForModel:(NSInteger)model dff:(uint32_t * _Nullable)dff txd:(uint32_t * _Nullable)txd base:(NSInteger * _Nullable)base {
+    uint32_t d = 0, t = 0;
+    int b = 0;
+    if (!benyekDlFiles(static_cast<int>(model), &d, &t, &b)) return NO;
+    if (dff) *dff = d;
+    if (txd) *txd = t;
+    if (base) *base = b;
+    return YES;
 }
 
 @end

@@ -60,6 +60,8 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
     SampEventKindObjectStop,
     SampEventKindObjectMaterial,
     SampEventKindRemoveBuilding,
+    // ---- model custom 0.3.DL ----
+    SampEventKindDlFileUrl,
 };
 
 /// Material objek (SetObjectMaterial): ganti tekstur bagian ke-index dengan tekstur dari txd lain.
@@ -72,6 +74,8 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
 @property (nonatomic) uint32_t color;   // ARGB, 0 = asli
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic) uint32_t fontColor, backColor;  // ARGB
+@property (nonatomic) NSInteger size, fontSize, bold, align;
+@property (nonatomic, copy) NSString *font;
 @end
 
 @interface SampScoreRow : NSObject
@@ -145,8 +149,13 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
                  port:(NSInteger)port
              nickname:(NSString *)nickname
              password:(NSString *)password
-           pcIdentity:(BOOL)pcIdentity;
+           pcIdentity:(BOOL)pcIdentity
+             dlModels:(BOOL)dlModels;
 - (void)stop;
+/// Model custom 0.3.DL: berkas (jenis 1 dff, 2 txd) dengan crc ini sudah ada di HP.
++ (void)dlMarkHave:(uint32_t)crc kind:(NSInteger)kind;
+/// Berkas model custom (id dari server). NO kalau server tidak mengirim model itu.
++ (BOOL)dlFilesForModel:(NSInteger)model dff:(uint32_t * _Nullable)dff txd:(uint32_t * _Nullable)txd base:(NSInteger * _Nullable)base;
 @property (nonatomic, readonly) BOOL running;
 @property (nonatomic, readonly) BOOL joined;
 @property (nonatomic, readonly) NSInteger playerId;

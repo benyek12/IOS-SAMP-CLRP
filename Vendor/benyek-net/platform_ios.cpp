@@ -40,20 +40,52 @@ bool outgoingChat(std::string&) { return true; }
 #include <cstdint>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace {
 std::mutex gDlMx;
-std::unordered_map<int, int> gDlBase;  // id custom -> id model dasar GTA
+struct DlInfo { int base; uint32_t dff, txd; };
+std::unordered_map<int, DlInfo> gDl;            // id custom -> model dasar + crc berkas
+std::unordered_set<uint64_t> gDlHave;           // (jenis << 32 | crc) yang sudah ada di HP
+inline uint64_t dlKey(uint32_t crc, int kind) { return (static_cast<uint64_t>(kind) << 32) | crc; }
 }  // namespace
 
-extern "C" void benyekDlDefine(int custom, int base, uint32_t, uint32_t, uint32_t) {
+extern "C" void benyekDlDefine(int custom, int base, uint32_t dff, uint32_t txd, uint32_t) {
     std::lock_guard<std::mutex> l(gDlMx);
-    gDlBase[custom] = base;
+    gDl[custom] = DlInfo{base, dff, txd};
 }
 
-extern "C" int benyekDlResolve(int) { return -1; }
+// Objek custom (id negatif) tampil dengan modelnya sendiri kalau dff (dan txd) sudah diunduh;
+// skin custom masih memakai skin dasar (pembaca skin PC belum ada).
+extern "C" int benyekDlResolve(int custom) {
+    if (custom >= 0) return -1;
+    std::lock_guard<std::mutex> l(gDlMx);
+    auto it = gDl.find(custom);
+    if (it == gDl.end() || !it->second.dff) return -1;
+    if (!gDlHave.count(dlKey(it->second.dff, 1))) return -1;
+    if (it->second.txd && !gDlHave.count(dlKey(it->second.txd, 2))) return -1;
+    return custom;
+}
+
+extern "C" void benyekDlMarkHave(uint32_t crc, int kind) {
+    std::lock_guard<std::mutex> l(gDlMx);
+    gDlHave.insert(dlKey(crc, kind));
+}
+
+extern "C" int benyekDlHave(uint32_t crc, int kind) {
+    std::lock_guard<std::mutex> l(gDlMx);
+    return gDlHave.count(dlKey(crc, kind)) ? 1 : 0;
+}
+
+extern "C" int benyekDlFiles(int custom, uint32_t *dff, uint32_t *txd, int *base) {
+    std::lock_guard<std::mutex> l(gDlMx);
+    auto it = gDl.find(custom);
+    if (it == gDl.end()) return 0;
+    *dff = it->second.dff; *txd = it->second.txd; *base = it->second.base;
+    return 1;
+}
 
 extern "C" int benyekDlCount() {
     std::lock_guard<std::mutex> l(gDlMx);
-    return static_cast<int>(gDlBase.size());
+    return static_cast<int>(gDl.size());
 }

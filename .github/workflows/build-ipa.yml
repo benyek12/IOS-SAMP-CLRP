@@ -38,7 +38,15 @@ jobs:
           xcodebuild -version
 
       - name: Pasang XcodeGen
-        run: brew install xcodegen
+        run: |
+          # unduh rilis siap pakai (jauh lebih cepat dari brew); brew hanya cadangan
+          if curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip \
+             && unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" \
+             && "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version; then
+            echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          else
+            brew install xcodegen
+          fi
 
       - name: Tentukan versi
         id: ver

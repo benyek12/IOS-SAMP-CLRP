@@ -102,7 +102,27 @@ final class TexSet {
     let dbs: [TexDB]
     init(_ dbs: [TexDB]) { self.dbs = dbs }
 
+    /// Kamus tekstur dari TXD PC (model custom 0.3.DL), kunci "dl_<crc>".
+    private var custom: [String: [String: TexImage]] = [:]
+    private let customLock = NSLock()
+
+    func addCustom(_ txd: String, _ textures: [String: TexImage]) {
+        customLock.lock(); custom[txd] = textures; customLock.unlock()
+    }
+
+    func hasCustom(_ txd: String) -> Bool {
+        customLock.lock(); defer { customLock.unlock() }
+        return custom[txd] != nil
+    }
+
     func resolve(_ name: String, txd: String?) -> String? {
+        if let txd, txd.hasPrefix("dl_") {
+            let n = name.lowercased()
+            customLock.lock()
+            let hit = custom[txd]?[n] != nil
+            customLock.unlock()
+            if hit { return "c|\(txd)|\(n)" }
+        }
         // "nama_txd" di semua database dulu, baru nama saja, supaya nama umum tidak salah ambil dari database lain
         var cands: [String] = []
         if let txd, !txd.isEmpty { cands.append("\(name)_\(txd)") }
@@ -116,6 +136,12 @@ final class TexSet {
     }
 
     func load(_ key: String) -> TexImage? {
+        if key.hasPrefix("c|") {
+            let parts = key.split(separator: "|", maxSplits: 2).map(String.init)
+            guard parts.count == 3 else { return nil }
+            customLock.lock(); defer { customLock.unlock() }
+            return custom[parts[1]]?[parts[2]]
+        }
         guard let bar = key.firstIndex(of: "|"), let i = Int(key[..<bar]), i < dbs.count else { return nil }
         return dbs[i].load(String(key[key.index(after: bar)...]))
     }
@@ -123,7 +149,7 @@ final class TexSet {
 
 
 struct TexImage {
-    enum Format { case dxt1, dxt5, rgb565 }
+    enum Format { case dxt1, dxt5, rgb565, rgba8 }
     let format: Format
     let width: Int
     let height: Int
@@ -137,6 +163,7 @@ struct TexImage {
         case .dxt1: let bw = max(1, (w + 3) / 4), bh = max(1, (h + 3) / 4); return (w, h, bw * bh * 8, bw * 8)
         case .dxt5: let bw = max(1, (w + 3) / 4), bh = max(1, (h + 3) / 4); return (w, h, bw * bh * 16, bw * 16)
         case .rgb565: return (w, h, w * h * 2, w * 2)
+        case .rgba8: return (w, h, w * h * 4, w * 4)
         }
     }
 }
@@ -260,6 +287,8 @@ enum TexDecode {
         t.data.withUnsafeBufferPointer { src in
             out.withUnsafeMutableBufferPointer { dst in
                 switch t.format {
+                case .rgba8:
+                    for i in 0..<(m.w * m.h * 4) where off + i < src.count { dst[i] = src[off + i] }
                 case .rgb565:
                     for i in 0..<(m.w * m.h) {
                         let c = UInt16(src[off + i * 2]) | UInt16(src[off + i * 2 + 1]) << 8
@@ -289,7 +318,7 @@ enum TexDecode {
         return (r, g, b)
     }
 
-    private static func decodeBlock(_ s: UnsafeBufferPointer<UInt8>, _ p: Int, _ bs: Int,
+    static func decodeBlock(_ s: UnsafeBufferPointer<UInt8>, _ p: Int, _ bs: Int,
                                     _ d: UnsafeMutableBufferPointer<UInt8>, _ x0: Int, _ y0: Int, _ w: Int, _ h: Int) {
         let cp = bs == 16 ? p + 8 : p
         guard cp + 8 <= s.count else { return }
@@ -335,6 +364,203 @@ enum TexDecode {
     }
 }
 
+// MARK: - TXD versi PC (model custom 0.3.DL)
+
+enum PCTxd {
+    /// Semua tekstur di kamus TXD PC (D3D8/D3D9), kunci nama huruf kecil.
+    static func read(_ data: Data) -> [String: TexImage] {
+        let r = ByteReader(d: data)
+        let end = data.count
+        var out: [String: TexImage] = [:]
+        guard end >= 24, r.u32(0) == 0x16 else { return out }
+        var p = 12
+        // struct kamus
+        if r.u32(p) == 0x01 { p += 12 + Int(r.u32(p + 4)) }
+        var steps = 0
+        while p + 12 <= end && steps < 4096 {
+            steps += 1
+            let t = r.u32(p), s = Int(r.u32(p + 4))
+            let q = p + 12
+            guard s >= 0, q + s <= end else { break }
+            if t == 0x15, q + 12 <= end, r.u32(q) == 0x01 {
+                let ss = Int(r.u32(q + 4))
+                if let res = native(r, q + 12, min(q + 12 + ss, end)) { out[res.0] = res.1 }
+            }
+            p = q + s
+        }
+        return out
+    }
+
+    private static func native(_ r: ByteReader, _ b: Int, _ end: Int) -> (String, TexImage)? {
+        guard b + 88 <= end else { return nil }
+        let platform = r.u32(b)
+        guard platform == 8 || platform == 9 else { return nil }
+        var nb: [UInt8] = []
+        for i in 0..<32 { let c = r.u8(b + 8 + i); if c == 0 { break }; nb.append(c) }
+        let name = String(decoding: nb, as: UTF8.self).lowercased()
+        let raster = r.u32(b + 72)
+        let fmt4 = r.u32(b + 76)
+        let w = Int(r.u16(b + 80)), h = Int(r.u16(b + 82))
+        let depth = Int(r.u8(b + 84)), mips = max(1, Int(r.u8(b + 85)))
+        let last = r.u8(b + 87)
+        guard w > 0, h > 0, w <= 4096, h <= 4096 else { return nil }
+        // jenis: 1 DXT1, 3 DXT3, 5 DXT5, 0 tanpa kompresi
+        var dxt = 0
+        var alphaFlag = false
+        if platform == 9 {
+            switch fmt4 {
+            case 0x31545844: dxt = 1    // "DXT1"
+            case 0x33545844, 0x32545844: dxt = 3
+            case 0x35545844, 0x34545844: dxt = 5
+            default: dxt = 0
+            }
+            alphaFlag = last & 1 != 0
+        } else {
+            dxt = Int(last)
+            alphaFlag = fmt4 != 0
+        }
+        let rasterType = (raster >> 8) & 0x0F
+        let pal8 = raster & 0x2000 != 0, pal4 = raster & 0x4000 != 0
+        var k = b + 88
+        var palette: [UInt8] = []
+        if pal8 || pal4 {
+            let n = pal8 ? 256 : 32   // PAL4 di RW tetap 32 entri
+            guard k + n * 4 <= end else { return nil }
+            for i in 0..<(n * 4) { palette.append(r.u8(k + i)) }
+            k += n * 4
+        }
+        // kumpulkan mip
+        var levels: [(w: Int, h: Int, at: Int, size: Int)] = []
+        for l in 0..<mips {
+            guard k + 4 <= end else { break }
+            let sz = Int(r.u32(k)); k += 4
+            guard sz > 0, k + sz <= end else { break }
+            levels.append((max(1, w >> l), max(1, h >> l), k, sz))
+            k += sz
+        }
+        guard !levels.isEmpty else { return nil }
+        let hasAlpha = alphaFlag || dxt == 3 || dxt == 5 || rasterType == 1 || rasterType == 3 || rasterType == 5
+
+        if dxt == 1 || dxt == 5 {
+            // langsung ke GPU, mip yang ukurannya cocok saja
+            let unit = dxt == 1 ? 8 : 16
+            var bytes: [UInt8] = []
+            var count = 0
+            for lv in levels {
+                let need = max(1, (lv.w + 3) / 4) * max(1, (lv.h + 3) / 4) * unit
+                guard lv.size >= need else { break }
+                for i in 0..<need { bytes.append(r.u8(lv.at + i)) }
+                count += 1
+            }
+            guard count > 0 else { return nil }
+            return (name, TexImage(format: dxt == 1 ? .dxt1 : .dxt5, width: w, height: h, mipCount: count, data: bytes, hasAlpha: hasAlpha))
+        }
+        // selain itu dibuka ke RGBA8
+        var bytes: [UInt8] = []
+        var count = 0
+        for lv in levels {
+            guard let px = decode(r, lv, dxt: dxt, rasterType: rasterType, depth: depth, palette: palette, pal4: pal4, alpha: alphaFlag) else { break }
+            bytes += px
+            count += 1
+        }
+        guard count > 0 else { return nil }
+        return (name, TexImage(format: .rgba8, width: w, height: h, mipCount: count, data: bytes, hasAlpha: hasAlpha))
+    }
+
+    private static func decode(_ r: ByteReader, _ lv: (w: Int, h: Int, at: Int, size: Int), dxt: Int, rasterType: UInt32,
+                               depth: Int, palette: [UInt8], pal4: Bool, alpha: Bool) -> [UInt8]? {
+        let n = lv.w * lv.h
+        var out = [UInt8](repeating: 255, count: n * 4)
+        if dxt == 3 {
+            let bw = max(1, (lv.w + 3) / 4), bh = max(1, (lv.h + 3) / 4)
+            guard lv.size >= bw * bh * 16 else { return nil }
+            var src = [UInt8](repeating: 0, count: bw * bh * 16)
+            for i in 0..<src.count { src[i] = r.u8(lv.at + i) }
+            src.withUnsafeBufferPointer { sp in
+                out.withUnsafeMutableBufferPointer { dp in
+                    var p = 0
+                    for by in 0..<bh {
+                        for bx in 0..<bw {
+                            // warna seperti DXT1 empat warna, alpha 4 bit eksplisit
+                            TexDecode.decodeBlock(sp, p, 16, dp, bx * 4, by * 4, lv.w, lv.h)
+                            for y in 0..<4 {
+                                let py = by * 4 + y
+                                if py >= lv.h { break }
+                                let row = UInt16(sp[p + 2 * y]) | UInt16(sp[p + 2 * y + 1]) << 8
+                                for x in 0..<4 {
+                                    let px = bx * 4 + x
+                                    if px >= lv.w { continue }
+                                    dp[(py * lv.w + px) * 4 + 3] = UInt8((row >> (4 * UInt16(x))) & 15) * 17
+                                }
+                            }
+                            p += 16
+                        }
+                    }
+                }
+            }
+            return out
+        }
+        if !palette.isEmpty {
+            if pal4 {
+                guard lv.size >= (n + 1) / 2 else { return nil }
+                for i in 0..<n {
+                    let byte = r.u8(lv.at + i / 2)
+                    let idx = Int(i % 2 == 0 ? byte & 15 : byte >> 4)
+                    for c in 0..<4 { out[i * 4 + c] = palette[idx * 4 + c] }
+                }
+            } else {
+                guard lv.size >= n else { return nil }
+                for i in 0..<n {
+                    let idx = Int(r.u8(lv.at + i))
+                    for c in 0..<4 { out[i * 4 + c] = palette[idx * 4 + c] }
+                }
+            }
+            if !alpha { for i in 0..<n { out[i * 4 + 3] = 255 } }
+            return out
+        }
+        switch rasterType {
+        case 5, 6:   // 8888 / 888: urutan B, G, R, A di memori
+            let bpp = depth == 24 ? 3 : 4
+            guard lv.size >= n * bpp else { return nil }
+            for i in 0..<n {
+                let o = lv.at + i * bpp
+                out[i * 4] = r.u8(o + 2); out[i * 4 + 1] = r.u8(o + 1); out[i * 4 + 2] = r.u8(o)
+                out[i * 4 + 3] = (rasterType == 5 && bpp == 4) ? r.u8(o + 3) : 255
+            }
+        case 2:      // 565
+            guard lv.size >= n * 2 else { return nil }
+            for i in 0..<n {
+                let (cr, cg, cb) = TexDecode.c565(r.u16(lv.at + i * 2))
+                out[i * 4] = cr; out[i * 4 + 1] = cg; out[i * 4 + 2] = cb
+            }
+        case 1:      // 1555
+            guard lv.size >= n * 2 else { return nil }
+            for i in 0..<n {
+                let c = r.u16(lv.at + i * 2)
+                out[i * 4] = UInt8(UInt32((c >> 10) & 31) * 255 / 31)
+                out[i * 4 + 1] = UInt8(UInt32((c >> 5) & 31) * 255 / 31)
+                out[i * 4 + 2] = UInt8(UInt32(c & 31) * 255 / 31)
+                out[i * 4 + 3] = c & 0x8000 != 0 ? 255 : 0
+            }
+        case 3:      // 4444
+            guard lv.size >= n * 2 else { return nil }
+            for i in 0..<n {
+                let c = r.u16(lv.at + i * 2)
+                out[i * 4] = UInt8((c >> 8) & 15) * 17
+                out[i * 4 + 1] = UInt8((c >> 4) & 15) * 17
+                out[i * 4 + 2] = UInt8(c & 15) * 17
+                out[i * 4 + 3] = UInt8((c >> 12) & 15) * 17
+            }
+        case 4:      // LUM8
+            guard lv.size >= n else { return nil }
+            for i in 0..<n { let v = r.u8(lv.at + i); out[i * 4] = v; out[i * 4 + 1] = v; out[i * 4 + 2] = v }
+        default:
+            return nil
+        }
+        return out
+    }
+}
+
 // MARK: - DFF versi HP
 
 struct ModelMesh {
@@ -349,6 +575,14 @@ struct ModelMesh {
 }
 
 enum DFFReader {
+    /// Geometri model PC (bukan HP).
+    struct PCVertsOut {
+        var pos: [SIMD3<Float>] = []
+        var nrm: [SIMD3<Float>]?
+        var uv: [SIMD2<Float>]?
+        var col: [SIMD4<UInt8>]?
+        var tris: [(a: UInt16, b: UInt16, c: UInt16, mat: Int)] = []
+    }
     private static let containers: Set<UInt32> = [0x10, 0x0E, 0x1A, 0x0F, 0x08, 0x07, 0x06, 0x03, 0x14]
     private static let rwVersion: UInt32 = 0x1803FFFF
 
@@ -359,6 +593,13 @@ enum DFFReader {
     static func readNamed(_ data: Data) -> (meshes: [(name: String, mesh: ModelMesh)], frames: [String: SIMD3<Float>]) {
         let r = ByteReader(d: data)
         let end = data.count
+        // versi RenderWare file ini (HP dan PC SA = 3.6, model custom lama bisa 3.4 atau lebih tua)
+        var rwVer = rwVersion
+        if end >= 12 {
+            let v0 = r.u32(8)
+            if (v0 & 0xFFFF) == 0xFFFF && (v0 >> 16) >= 0x0400 && (v0 >> 16) < 0x2000 { rwVer = v0 }
+        }
+        let libVer = ((rwVer >> 14) & 0x3FF00) + 0x30000 | ((rwVer >> 16) & 0x3F)
         var frames: [(rot: simd_float3x3, pos: SIMD3<Float>, parent: Int)] = []
         var frameNames: [String] = []
         struct Geo {
@@ -367,6 +608,8 @@ enum DFFReader {
             var attrs: [(idx: UInt32, type: UInt32, norm: UInt32, count: UInt32, stride: UInt32, offset: UInt32)] = []
             var vo = 0, nv = 0, stride = 0
             var meshes: [(mat: Int, strip: Bool, at: Int, n: Int)] = []
+            /// Model PC (bukan HP): titik langsung di struktur geometri, indeks 32 bit.
+            var pc: PCVertsOut?
         }
         var geos: [Geo] = []
         var atoms: [(frame: Int, geo: Int)] = []
@@ -377,8 +620,8 @@ enum DFFReader {
         while p + 12 <= end && guardSteps < 200_000 {
             guardSteps += 1
             let t = r.u32(p), s = Int(r.u32(p + 4)), v = r.u32(p + 8)
-            if v != rwVersion {
-                guard let k = find(data, from: p + 1, end: end) else { break }
+            if v != rwVer {
+                guard let k = find(data, from: p + 1, end: end, version: rwVer) else { break }
                 p = k
                 continue
             }
@@ -405,7 +648,11 @@ enum DFFReader {
                         frames.append((m, SIMD3(r.f32(b + 36), r.f32(b + 40), r.f32(b + 44)), Int(r.i32(b + 48))))
                     }
                 } else if last == 0x0F, !geos.isEmpty, geos[geos.count - 1].st == nil, q + 16 <= end {
-                    geos[geos.count - 1].st = (r.u16(q), Int(r.i32(q + 4)), Int(r.i32(q + 8)))
+                    let flags = r.u16(q), ntri = Int(r.i32(q + 4)), nvert = Int(r.i32(q + 8))
+                    geos[geos.count - 1].st = (flags, ntri, nvert)
+                    if r.u8(q + 3) == 0, nvert > 0, nvert < 65536, ntri >= 0, s > 16 {
+                        geos[geos.count - 1].pc = Self.pcGeometry(r, q, min(q + s, end), flags: flags, ntri: ntri, nvert: nvert, lib: libVer)
+                    }
                 } else if last == 0x07, !geos.isEmpty, !geos[geos.count - 1].mats.isEmpty, q + 8 <= end {
                     let c = SIMD4(r.u8(q + 4), r.u8(q + 5), r.u8(q + 6), r.u8(q + 7))
                     geos[geos.count - 1].mats[geos[geos.count - 1].mats.count - 1].color = c
@@ -459,16 +706,17 @@ enum DFFReader {
                 guard !geos.isEmpty, q + 12 <= end else { p = q + s; break }
                 let strip = r.u32(q) == 1
                 let nm = Int(r.u32(q + 4))
+                let isz = geos[geos.count - 1].pc != nil ? 4 : 2   // PC: indeks 32 bit
                 var k = q + 12
                 for _ in 0..<min(nm, 256) {
                     guard k + 8 <= end else { break }
                     let ni = Int(r.u32(k)), mi = Int(r.u32(k + 4))
                     k += 8
-                    guard k + 2 * ni <= end else { break }
+                    guard k + isz * ni <= end else { break }
                     geos[geos.count - 1].meshes.append((mi, strip, k, ni))
-                    k += 2 * ni
+                    k += isz * ni
                 }
-                p = k
+                p = isz == 4 ? q + s : k
             default:
                 p = q + s
             }
@@ -494,7 +742,8 @@ enum DFFReader {
                 if n.hasSuffix("_dam") || n.hasSuffix("_vlo") || n.contains("_l1") || n.contains("_l2") { continue }
             }
             let g = geos[a.geo]
-            guard !g.attrs.isEmpty, g.nv > 0, g.stride > 0, g.vo + g.nv * g.stride <= end else { continue }
+            let isPC = g.pc != nil && !(g.pc!.pos.isEmpty)
+            guard isPC || (!g.attrs.isEmpty && g.nv > 0 && g.stride > 0 && g.vo + g.nv * g.stride <= end) else { continue }
             // matriks gabungan frame (anak dikali induk)
             var rot = matrix_identity_float3x3
             var pos = SIMD3<Float>(repeating: 0)
@@ -511,6 +760,41 @@ enum DFFReader {
             }
             var m = ModelMesh()
             m.materials = g.mats
+            if let pc = g.pc, isPC {
+                m.positions = pc.pos.map { rot * $0 + pos }
+                m.normals = pc.nrm.map { $0.map { simd_length($0) > 1e-6 ? simd_normalize(rot * $0) : SIMD3(0, 0, 1) } }
+                m.uvs = pc.uv
+                m.colors = pc.col
+                let nv = UInt32(pc.pos.count)
+                var byMat: [Int: [UInt16]] = [:]
+                if !g.meshes.isEmpty {
+                    for mesh in g.meshes where mesh.n >= 3 {
+                        var idx: [UInt16] = []
+                        func at(_ i: Int) -> UInt32 { r.u32(mesh.at + 4 * i) }
+                        if mesh.strip {
+                            for i in 0..<(mesh.n - 2) {
+                                let a0 = at(i), a1 = at(i + 1), a2 = at(i + 2)
+                                if a0 == a1 || a1 == a2 || a0 == a2 || a0 >= nv || a1 >= nv || a2 >= nv { continue }
+                                if i % 2 == 0 { idx += [UInt16(a0), UInt16(a1), UInt16(a2)] } else { idx += [UInt16(a1), UInt16(a0), UInt16(a2)] }
+                            }
+                        } else {
+                            for i in 0..<(mesh.n / 3) {
+                                let a0 = at(3 * i), a1 = at(3 * i + 1), a2 = at(3 * i + 2)
+                                if a0 >= nv || a1 >= nv || a2 >= nv { continue }
+                                idx += [UInt16(a0), UInt16(a1), UInt16(a2)]
+                            }
+                        }
+                        byMat[mesh.mat, default: []] += idx
+                    }
+                } else {
+                    for t in pc.tris where UInt32(t.a) < nv && UInt32(t.b) < nv && UInt32(t.c) < nv {
+                        byMat[t.mat, default: []] += [t.a, t.b, t.c]
+                    }
+                }
+                for k in byMat.keys.sorted() where !(byMat[k]!.isEmpty) { m.parts.append(.init(material: k, indices: byMat[k]!)) }
+                if !m.parts.isEmpty { out.append((a.frame < frameNames.count ? frameNames[a.frame] : "", m)) }
+                continue
+            }
             m.positions.reserveCapacity(g.nv)
             var hasN = false, hasUV = false, hasC = false
             for at in g.attrs { if at.idx == 2 { hasN = true }; if at.idx == 1 { hasUV = true }; if at.idx == 3 { hasC = true } }
@@ -566,8 +850,46 @@ enum DFFReader {
         return (out, framePos)
     }
 
-    private static func find(_ d: Data, from: Int, end: Int) -> Int? {
-        let pat: [UInt8] = [0xFF, 0xFF, 0x03, 0x18]
+    /// Struktur geometri model PC: warna, UV, segitiga, lalu titik dan normal (morph target pertama).
+    private static func pcGeometry(_ r: ByteReader, _ q: Int, _ end: Int, flags: UInt16, ntri: Int, nvert: Int, lib: UInt32) -> PCVertsOut? {
+        var k = q + 16
+        if lib < 0x34000 { k += 12 }   // surface properties di versi lama
+        var out = PCVertsOut()
+        if flags & 0x08 != 0 {
+            guard k + 4 * nvert <= end else { return nil }
+            out.col = (0..<nvert).map { i in SIMD4(r.u8(k + 4 * i), r.u8(k + 4 * i + 1), r.u8(k + 4 * i + 2), r.u8(k + 4 * i + 3)) }
+            k += 4 * nvert
+        }
+        var sets = Int(r.u8(q + 2))
+        if sets == 0 { sets = flags & 0x80 != 0 ? 2 : (flags & 0x04 != 0 ? 1 : 0) }
+        if sets > 0 {
+            guard k + 8 * nvert * sets <= end else { return nil }
+            out.uv = (0..<nvert).map { i in SIMD2(r.f32(k + 8 * i), r.f32(k + 8 * i + 4)) }
+            k += 8 * nvert * sets
+        }
+        guard k + 8 * ntri <= end else { return nil }
+        out.tris.reserveCapacity(ntri)
+        for i in 0..<ntri {
+            let b = k + 8 * i
+            // urutan RW: v2, v1, material, v3
+            out.tris.append((r.u16(b + 2), r.u16(b), r.u16(b + 6), Int(r.u16(b + 4))))
+        }
+        k += 8 * ntri
+        // morph target pertama: bola batas (16), ada titik (4), ada normal (4)
+        guard k + 24 <= end else { return nil }
+        let hasV = r.u32(k + 16) != 0, hasN = r.u32(k + 20) != 0
+        k += 24
+        guard hasV, k + 12 * nvert <= end else { return nil }
+        out.pos = (0..<nvert).map { i in SIMD3(r.f32(k + 12 * i), r.f32(k + 12 * i + 4), r.f32(k + 12 * i + 8)) }
+        k += 12 * nvert
+        if hasN, k + 12 * nvert <= end {
+            out.nrm = (0..<nvert).map { i in SIMD3(r.f32(k + 12 * i), r.f32(k + 12 * i + 4), r.f32(k + 12 * i + 8)) }
+        }
+        return out
+    }
+
+    private static func find(_ d: Data, from: Int, end: Int, version: UInt32 = 0x1803FFFF) -> Int? {
+        let pat: [UInt8] = [UInt8(version & 0xFF), UInt8((version >> 8) & 0xFF), UInt8((version >> 16) & 0xFF), UInt8(version >> 24)]
         var i = max(from + 8, 8)
         while i + 4 <= end {
             if d[d.startIndex + i] == pat[0] && d[d.startIndex + i + 1] == pat[1] && d[d.startIndex + i + 2] == pat[2] && d[d.startIndex + i + 3] == pat[3] {

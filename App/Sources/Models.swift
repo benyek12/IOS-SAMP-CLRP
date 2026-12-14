@@ -35,6 +35,7 @@ final class AppSettings: ObservableObject {
     @Published var favorites: [ServerEntry] { didSet { save(favorites, "favorites") } }
     @Published var lastServerKey: String { didSet { d.set(lastServerKey, forKey: "last_server") } }
     @Published var pcIdentity: Bool { didSet { d.set(pcIdentity, forKey: "pc_identity") } }
+    @Published var dlModels: Bool { didSet { d.set(dlModels, forKey: "dl_models") } }
     @Published var chatLines: Int { didSet { d.set(chatLines, forKey: "chat_lines") } }
     @Published var chatFontSize: Double { didSet { d.set(chatFontSize, forKey: "chat_font") } }
     @Published var hudScale: Double { didSet { d.set(hudScale, forKey: "hud_scale") } }
@@ -51,6 +52,7 @@ final class AppSettings: ObservableObject {
         favorites = AppSettings.load("favorites") ?? []
         lastServerKey = d.string(forKey: "last_server") ?? ServerEntry.cityLights.key
         pcIdentity = d.bool(forKey: "pc_identity")
+        dlModels = d.object(forKey: "dl_models") as? Bool ?? true
         chatLines = d.object(forKey: "chat_lines") as? Int ?? 10
         chatFontSize = d.object(forKey: "chat_font") as? Double ?? 13
         hudScale = d.object(forKey: "hud_scale") as? Double ?? 1.0

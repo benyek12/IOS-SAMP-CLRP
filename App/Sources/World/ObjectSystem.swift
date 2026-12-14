@@ -13,6 +13,19 @@ final class ObjectLive {
         let txd: String
         let texture: String
         let color: UInt32   // ARGB, 0 = asli
+        var text: TextMat? = nil
+    }
+
+    /// SetObjectMaterialText: tulisan digambar jadi tekstur.
+    struct TextMat {
+        let text: String
+        let size: Int        // kode ukuran SA-MP (10 = 32x32 ... 140 = 512x512)
+        let font: String
+        let fontSize: Int
+        let bold: Bool
+        let fontColor: UInt32  // ARGB
+        let backColor: UInt32  // ARGB
+        let align: Int         // 0 kiri, 1 tengah, 2 kanan
     }
 
     struct Move {
@@ -123,6 +136,11 @@ final class ObjectLive {
 
     private static func mats(_ list: [SampObjMaterial]) -> [Mat] {
         list.compactMap { m in
+            if m.type == 2 {
+                let t = TextMat(text: m.text, size: m.size, font: m.font, fontSize: m.fontSize, bold: m.bold != 0,
+                                fontColor: m.fontColor, backColor: m.backColor, align: m.align)
+                return Mat(index: m.index, txd: "", texture: "", color: 0, text: t)
+            }
             guard m.type == 1, !m.texture.isEmpty, m.texture.lowercased() != "none" else { return nil }
             return Mat(index: m.index, txd: m.txd.lowercased(), texture: m.texture.lowercased(), color: m.color)
         }
@@ -272,6 +290,79 @@ final class ObjectSystem {
         }
     }
 
+    private static func color(_ argb: UInt32) -> UIColor {
+        UIColor(red: CGFloat((argb >> 16) & 255) / 255, green: CGFloat((argb >> 8) & 255) / 255,
+                blue: CGFloat(argb & 255) / 255, alpha: CGFloat((argb >> 24) & 255) / 255)
+    }
+
+    /// Ukuran tekstur dari kode SA-MP OBJECT_MATERIAL_SIZE_*.
+    private static func textSize(_ code: Int) -> CGSize {
+        let table: [Int: (Int, Int)] = [10: (32, 32), 20: (64, 32), 30: (64, 64), 40: (128, 32), 50: (128, 64), 60: (128, 128),
+                                        70: (256, 32), 80: (256, 64), 90: (256, 128), 100: (256, 256), 110: (512, 64),
+                                        120: (512, 128), 130: (512, 256), 140: (512, 512)]
+        let s = table[code] ?? (256, 128)
+        return CGSize(width: s.0, height: s.1)
+    }
+
+    /// Tulisan berwarna dengan kode {RRGGBB} seperti SA-MP.
+    private static func attributed(_ t: ObjectLive.TextMat) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let size = CGFloat(max(8, t.fontSize))
+        let font: UIFont = UIFont(name: t.font, size: size) ?? (t.bold ? .boldSystemFont(ofSize: size) : .systemFont(ofSize: size))
+        let para = NSMutableParagraphStyle()
+        para.alignment = t.align == 1 ? .center : (t.align == 2 ? .right : .left)
+        var col = color(t.fontColor)
+        let text = t.text.replacingOccurrences(of: "\\n", with: "\n")
+        var i = text.startIndex
+        var chunk = ""
+        func flush() {
+            guard !chunk.isEmpty else { return }
+            out.append(NSAttributedString(string: chunk, attributes: [.font: font, .foregroundColor: col, .paragraphStyle: para]))
+            chunk = ""
+        }
+        while i < text.endIndex {
+            if text[i] == "{", let end = text.index(i, offsetBy: 7, limitedBy: text.endIndex), end < text.endIndex, text[end] == "}",
+               let v = UInt32(text[text.index(after: i)..<end], radix: 16) {
+                flush()
+                col = color(0xFF00_0000 | v)
+                i = text.index(after: end)
+                continue
+            }
+            chunk.append(text[i])
+            i = text.index(after: i)
+        }
+        flush()
+        return out
+    }
+
+    /// SetObjectMaterialText: tulisan digambar ke gambar lalu dipakai sebagai tekstur.
+    private static func textMaterial(_ t: ObjectLive.TextMat) -> SCNMaterial {
+        let size = textSize(t.size)
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        fmt.opaque = false
+        let img = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+            if t.backColor >> 24 != 0 {
+                color(t.backColor).setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+            }
+            let a = attributed(t)
+            let box = a.boundingRect(with: CGSize(width: size.width, height: .greatestFiniteMagnitude),
+                                     options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+            let y = max(0, (size.height - box.height) / 2)
+            a.draw(with: CGRect(x: 0, y: y, width: size.width, height: size.height - y),
+                   options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        }
+        let mat = SCNMaterial()
+        mat.lightingModel = .constant
+        mat.isDoubleSided = true
+        mat.diffuse.contents = img
+        mat.transparencyMode = .aOne
+        mat.writesToDepthBuffer = true
+        mat.blendMode = .alpha
+        return mat
+    }
+
     /// Ganti material ke-index (urut seperti di model) dengan tekstur dari txd lain.
     private static func applyMaterials(_ node: SCNNode, _ mats: [ObjectLive.Mat], _ renderer: WorldRenderer) {
         var geoNodes: [SCNNode] = []
@@ -283,7 +374,10 @@ final class ObjectSystem {
             var list = g.materials
             var changed = false
             for m in mats where m.index >= base && m.index < base + list.count {
-                if let mat = renderer.replacementMaterial(texture: m.texture, txd: m.txd, tint: m.color) {
+                if let t = m.text {
+                    list[m.index - base] = Self.textMaterial(t)
+                    changed = true
+                } else if let mat = renderer.replacementMaterial(texture: m.texture, txd: m.txd, tint: m.color) {
                     list[m.index - base] = mat
                     changed = true
                 } else if m.color != 0, let old = list[m.index - base].copy() as? SCNMaterial {
