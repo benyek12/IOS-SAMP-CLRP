@@ -1,0 +1,123 @@
+// Jembatan Objective-C ke kode jaringan SA-MP C++ (Vendor/benyek-net, sama dengan client Android).
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+typedef NS_ENUM(NSInteger, SampEventKind) {
+    SampEventKindOther = 0,
+    SampEventKindStatus,
+    SampEventKindJoined,
+    SampEventKindDialog,
+    SampEventKindDialogHide,
+    SampEventKindChat,
+    SampEventKindGameText,
+    SampEventKindSpawnInfo,
+    SampEventKindSpawn,
+    SampEventKindSetPos,
+    SampEventKindSetHealth,
+    SampEventKindSetArmour,
+    SampEventKindMoney,
+    SampEventKindDisconnected,
+    SampEventKindScores,
+    SampEventKindTextDrawShow,
+    SampEventKindTextDrawHide,
+    SampEventKindTextDrawText,
+    SampEventKindTextDrawSelect,
+    SampEventKindClassInfo,
+    SampEventKindForceClass,
+    SampEventKindDlInfo,
+    SampEventKindSetTime,
+    SampEventKindWanted,
+    SampEventKindPlayerInfo,
+};
+
+@interface SampScoreRow : NSObject
+@property (nonatomic) NSInteger playerId;
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic) uint32_t color;  // RGBA
+@property (nonatomic) NSInteger score;
+@property (nonatomic) NSInteger ping;
+@end
+
+@interface SampTextDraw : NSObject
+@property (nonatomic) NSInteger tdId;
+@property (nonatomic) NSInteger flags;  // bit0 kotak, bit1-3 perataan, bit4 proporsional
+@property (nonatomic) float letterX, letterY;
+@property (nonatomic) uint32_t letterColor;  // RGBA
+@property (nonatomic) float textX, textY;
+@property (nonatomic) uint32_t boxColor;     // RGBA
+@property (nonatomic) NSInteger shadow, outline;
+@property (nonatomic) uint32_t backColor;    // RGBA
+@property (nonatomic) NSInteger style;
+@property (nonatomic) BOOL selectable;
+@property (nonatomic) float x, y;
+@property (nonatomic) NSInteger model;
+@property (nonatomic, copy) NSString *text;
+@end
+
+@interface SampEventObj : NSObject
+@property (nonatomic) SampEventKind kind;
+@property (nonatomic) NSInteger rawType;
+@property (nonatomic) NSInteger eventId;
+@property (nonatomic) NSInteger style;
+@property (nonatomic) NSInteger a;
+@property (nonatomic) NSInteger b;
+@property (nonatomic) uint32_t color;
+@property (nonatomic) float value;
+@property (nonatomic) float angle;
+@property (nonatomic) float x, y, z;
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, copy) NSString *text;
+@property (nonatomic, copy) NSString *button1;
+@property (nonatomic, copy) NSString *button2;
+@property (nonatomic, copy) NSArray<SampScoreRow *> *rows;
+@property (nonatomic, strong, nullable) SampTextDraw *textDraw;
+@end
+
+@interface SampServerInfo : NSObject
+@property (nonatomic) BOOL ok;
+@property (nonatomic) NSInteger pingMs;
+@property (nonatomic) BOOL passworded;
+@property (nonatomic) NSInteger players;
+@property (nonatomic) NSInteger maxPlayers;
+@property (nonatomic, copy) NSString *hostname;
+@property (nonatomic, copy) NSString *gamemode;
+@property (nonatomic, copy) NSString *language;
+@end
+
+@interface SampBridge : NSObject
+
+- (void)startWithHost:(NSString *)host
+                 port:(NSInteger)port
+             nickname:(NSString *)nickname
+             password:(NSString *)password
+           pcIdentity:(BOOL)pcIdentity;
+- (void)stop;
+@property (nonatomic, readonly) BOOL running;
+@property (nonatomic, readonly) BOOL joined;
+@property (nonatomic, readonly) NSInteger playerId;
+@property (nonatomic, readonly) NSInteger classCount;
+
+/// Semua kejadian yang menunggu (aman dipanggil dari thread utama).
+- (NSArray<SampEventObj *> *)pollEvents;
+/// Baris log jaringan yang menunggu.
+- (NSArray<NSString *> *)pollLogs;
+
+- (void)dialogResponse:(NSInteger)dialogId button1:(BOOL)button1 listItem:(NSInteger)listItem text:(NSString *)text;
+- (void)sendChat:(NSString *)text;
+- (void)requestClass:(NSInteger)classId;
+- (void)requestSpawn;
+- (void)notifySpawned;
+- (void)spawnNow;
+- (void)requestScores;
+- (void)clickTextDraw:(NSInteger)tdId;
+- (void)pressKeys:(NSInteger)keys extra:(NSInteger)extra;
+/// Posisi diam pemain (tanpa engine 3D: pemain berdiri di titik spawn / SetPlayerPos terakhir).
+- (void)updateFootX:(float)x y:(float)y z:(float)z angle:(float)angle health:(NSInteger)health armour:(NSInteger)armour;
+
++ (SampServerInfo *)queryHost:(NSString *)host port:(NSInteger)port timeoutMs:(NSInteger)timeoutMs;
++ (NSInteger)customModelCount;
+
+@end
+
+NS_ASSUME_NONNULL_END

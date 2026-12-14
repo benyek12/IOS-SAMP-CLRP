@@ -1,0 +1,251 @@
+#import "SampBridge.h"
+
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+
+#include "net/samp_client.h"
+#include "samp_query.h"
+
+extern "C" int benyekDlCount();
+
+using benyek::net::SampClient;
+using benyek::net::SampEvent;
+
+static NSString *NS(const std::string &s) {
+    if (s.empty()) return @"";
+    NSString *r = [[NSString alloc] initWithBytes:s.data() length:s.size() encoding:NSWindowsCP1252StringEncoding];
+    if (!r) r = [[NSString alloc] initWithBytes:s.data() length:s.size() encoding:NSISOLatin1StringEncoding];
+    return r ?: @"";
+}
+
+static std::string CP(NSString *s) {
+    if (s.length == 0) return {};
+    NSData *d = [s dataUsingEncoding:NSWindowsCP1252StringEncoding allowLossyConversion:YES];
+    return std::string(static_cast<const char *>(d.bytes), d.length);
+}
+
+static SampEventKind kindOf(SampEvent::Type t) {
+    using T = SampEvent::Type;
+    switch (t) {
+        case T::Status: return SampEventKindStatus;
+        case T::Joined: return SampEventKindJoined;
+        case T::Dialog: return SampEventKindDialog;
+        case T::DialogHide: return SampEventKindDialogHide;
+        case T::Chat: return SampEventKindChat;
+        case T::GameText: return SampEventKindGameText;
+        case T::SpawnInfo: return SampEventKindSpawnInfo;
+        case T::Spawn: return SampEventKindSpawn;
+        case T::SetPos: return SampEventKindSetPos;
+        case T::SetHealth: return SampEventKindSetHealth;
+        case T::SetArmour: return SampEventKindSetArmour;
+        case T::Money: return SampEventKindMoney;
+        case T::Disconnected: return SampEventKindDisconnected;
+        case T::Scores: return SampEventKindScores;
+        case T::TextDrawShow: return SampEventKindTextDrawShow;
+        case T::TextDrawHide: return SampEventKindTextDrawHide;
+        case T::TextDrawText: return SampEventKindTextDrawText;
+        case T::TextDrawSelect: return SampEventKindTextDrawSelect;
+        case T::ClassInfo: return SampEventKindClassInfo;
+        case T::ForceClass: return SampEventKindForceClass;
+        case T::DlInfo: return SampEventKindDlInfo;
+        case T::SetTime: return SampEventKindSetTime;
+        case T::Wanted: return SampEventKindWanted;
+        case T::PlayerInfo: return SampEventKindPlayerInfo;
+        default: return SampEventKindOther;
+    }
+}
+
+@implementation SampScoreRow
+@end
+@implementation SampTextDraw
+@end
+@implementation SampEventObj
+@end
+@implementation SampServerInfo
+@end
+
+@implementation SampBridge {
+    std::unique_ptr<SampClient> _client;
+    std::mutex _logMx;
+    std::deque<std::string> _logs;
+}
+
+- (void)dealloc {
+    [self stop];
+}
+
+- (void)startWithHost:(NSString *)host
+                 port:(NSInteger)port
+             nickname:(NSString *)nickname
+             password:(NSString *)password
+           pcIdentity:(BOOL)pcIdentity {
+    [self stop];
+    _client = std::make_unique<SampClient>();
+    std::mutex *mx = &_logMx;
+    std::deque<std::string> *logs = &_logs;
+    _client->setLog([mx, logs](const std::string &s) {
+        std::lock_guard<std::mutex> l(*mx);
+        logs->push_back(s);
+        while (logs->size() > 400) logs->pop_front();
+    });
+    // Model custom 0.3.DL belum bisa ditampilkan tanpa engine 3D: tidak diunduh.
+    _client->setDlDownload(false, false, [](uint32_t, int) { return false; });
+    // Serial gaya PC hanya dipakai kalau server menolak client HP.
+    NSString *serial = [[[NSUUID UUID] UUIDString] stringByReplacingOccurrencesOfString:@"-" withString:@""];
+    _client->setPcIdentity(pcIdentity, true, CP([serial uppercaseString]));
+    _client->setVoiceMic(false);
+    _client->start(CP(host), static_cast<uint16_t>(port), CP(nickname), CP(password));
+}
+
+- (void)stop {
+    if (_client) {
+        _client->stop();
+        _client.reset();
+    }
+}
+
+- (BOOL)running { return _client && _client->running(); }
+- (BOOL)joined { return _client && _client->joined(); }
+- (NSInteger)playerId { return _client ? _client->playerId() : -1; }
+- (NSInteger)classCount { return _client ? _client->classCount() : 0; }
+
+- (NSArray<SampEventObj *> *)pollEvents {
+    NSMutableArray *out = [NSMutableArray array];
+    if (!_client) return out;
+    SampEvent ev;
+    int guard = 0;
+    while (guard++ < 2000 && _client->poll(ev)) {
+        SampEventObj *o = [SampEventObj new];
+        o.kind = kindOf(ev.type);
+        o.rawType = static_cast<NSInteger>(ev.type);
+        o.eventId = ev.id;
+        o.style = ev.style;
+        o.a = ev.a;
+        o.b = ev.b;
+        o.color = ev.color;
+        o.value = ev.value;
+        o.angle = ev.angle;
+        o.x = ev.pos.x;
+        o.y = ev.pos.y;
+        o.z = ev.pos.z;
+        o.title = NS(ev.title);
+        o.text = NS(ev.text);
+        o.button1 = NS(ev.button1);
+        o.button2 = NS(ev.button2);
+        NSMutableArray *rows = [NSMutableArray arrayWithCapacity:ev.rows.size()];
+        for (const auto &r : ev.rows) {
+            SampScoreRow *row = [SampScoreRow new];
+            row.playerId = r.id;
+            row.name = NS(r.name);
+            row.color = r.color;
+            row.score = r.score;
+            row.ping = r.ping;
+            [rows addObject:row];
+        }
+        o.rows = rows;
+        if (ev.type == SampEvent::Type::TextDrawShow) {
+            const auto &t = ev.td;
+            SampTextDraw *td = [SampTextDraw new];
+            td.tdId = t.id;
+            td.flags = t.flags;
+            td.letterX = t.letterX;
+            td.letterY = t.letterY;
+            td.letterColor = t.letterColor;
+            td.textX = t.textX;
+            td.textY = t.textY;
+            td.boxColor = t.boxColor;
+            td.shadow = t.shadow;
+            td.outline = t.outline;
+            td.backColor = t.backColor;
+            td.style = t.style;
+            td.selectable = t.selectable != 0;
+            td.x = t.x;
+            td.y = t.y;
+            td.model = t.model;
+            td.text = NS(t.text);
+            o.textDraw = td;
+        }
+        [out addObject:o];
+    }
+    return out;
+}
+
+- (NSArray<NSString *> *)pollLogs {
+    std::deque<std::string> take;
+    {
+        std::lock_guard<std::mutex> l(_logMx);
+        take.swap(_logs);
+    }
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:take.size()];
+    for (const auto &s : take) [out addObject:NS(s)];
+    return out;
+}
+
+- (void)dialogResponse:(NSInteger)dialogId button1:(BOOL)button1 listItem:(NSInteger)listItem text:(NSString *)text {
+    if (_client) _client->dialogResponse(static_cast<int>(dialogId), button1, static_cast<int>(listItem), CP(text));
+}
+
+- (void)sendChat:(NSString *)text {
+    if (_client && text.length > 0) _client->sendChat(CP(text));
+}
+
+- (void)requestClass:(NSInteger)classId {
+    if (_client) _client->requestClass(static_cast<int>(classId));
+}
+- (void)requestSpawn {
+    if (_client) _client->requestSpawn();
+}
+- (void)notifySpawned {
+    if (_client) _client->notifySpawned();
+}
+- (void)spawnNow {
+    if (_client) _client->spawnNow();
+}
+- (void)requestScores {
+    if (_client) _client->requestScores();
+}
+- (void)clickTextDraw:(NSInteger)tdId {
+    if (_client) _client->clickTextDraw(static_cast<int>(tdId));
+}
+- (void)pressKeys:(NSInteger)keys extra:(NSInteger)extra {
+    if (_client) _client->pressKey(static_cast<uint16_t>(keys), static_cast<uint8_t>(extra), 250);
+}
+
+- (void)updateFootX:(float)x y:(float)y z:(float)z angle:(float)angle health:(NSInteger)health armour:(NSInteger)armour {
+    if (!_client) return;
+    benyek::net::FootState s;
+    s.pos = {x, y, z};
+    // arah hadap (derajat) -> quaternion putaran sumbu Z
+    const float rad = angle * static_cast<float>(M_PI) / 180.0f;
+    s.quat[0] = std::cos(rad / 2.0f);
+    s.quat[1] = 0;
+    s.quat[2] = 0;
+    s.quat[3] = std::sin(rad / 2.0f);
+    s.health = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, health)));
+    s.armour = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, armour)));
+    _client->updateFoot(s);
+}
+
++ (SampServerInfo *)queryHost:(NSString *)host port:(NSInteger)port timeoutMs:(NSInteger)timeoutMs {
+    auto q = benyek::ios::queryServer(CP(host), static_cast<uint16_t>(port), static_cast<int>(timeoutMs));
+    SampServerInfo *i = [SampServerInfo new];
+    i.ok = q.ok;
+    i.pingMs = q.pingMs;
+    i.passworded = q.passworded;
+    i.players = q.players;
+    i.maxPlayers = q.maxPlayers;
+    i.hostname = NS(q.hostname);
+    i.gamemode = NS(q.gamemode);
+    i.language = NS(q.language);
+    return i;
+}
+
++ (NSInteger)customModelCount {
+    return benyekDlCount();
+}
+
+@end
