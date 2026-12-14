@@ -55,10 +55,10 @@ extern "C" void benyekDlDefine(int custom, int base, uint32_t dff, uint32_t txd,
     gDl[custom] = DlInfo{base, dff, txd};
 }
 
-// Objek custom (id negatif) tampil dengan modelnya sendiri kalau dff (dan txd) sudah diunduh;
-// skin custom masih memakai skin dasar (pembaca skin PC belum ada).
+// Objek custom (id negatif) dan skin custom (20001..30000) tampil dengan modelnya sendiri kalau dff
+// (dan txd) sudah diunduh; aplikasi memakai model dasarnya kalau berkas itu tidak bisa dibaca.
 extern "C" int benyekDlResolve(int custom) {
-    if (custom >= 0) return -1;
+    if (custom >= 0 && custom <= 20000) return -1;
     std::lock_guard<std::mutex> l(gDlMx);
     auto it = gDl.find(custom);
     if (it == gDl.end() || !it->second.dff) return -1;

@@ -76,6 +76,20 @@ enum PedReader {
         guard r.u32(gst) == 1 else { return nil }
         let nv = Int(r.i32(gst + 12 + 8))
         guard nv > 0, nv < 65000 else { return nil }
+        // skin versi PC (model custom 0.3.DL): titik langsung di struktur geometri
+        let gss = Int(r.u32(gst + 4))
+        let isPC = r.u8(gst + 15) == 0 && gss > 16
+        var pcTris: [(a: UInt16, b: UInt16, c: UInt16, mat: Int)] = []
+        if isPC {
+            let v = r.u32(8)
+            let lib = ((v >> 14) & 0x3FF00) + 0x30000 | ((v >> 16) & 0x3F)
+            guard let pc = DFFReader.pcGeometry(r, gst + 12, min(end, gst + 12 + gss), flags: r.u16(gst + 12),
+                                                ntri: Int(r.i32(gst + 16)), nvert: nv, lib: lib) else { return nil }
+            out.mesh.positions = pc.pos
+            out.mesh.normals = pc.nrm
+            out.mesh.uvs = pc.uv
+            pcTris = pc.tris
+        }
         var q = gst + 12 + Int(r.u32(gst + 4))
         // materi
         if let ml = find(r, 0x08, from: q, end: min(end, q + 64)) {
@@ -169,30 +183,61 @@ enum PedReader {
                 let nm = Int(r.u32(c + 4))
                 var m = c + 12
                 let nvv = UInt16(clamping: nv)
+                let isz = isPC ? 4 : 2
+                func at(_ i: Int) -> UInt16 { isPC ? UInt16(clamping: r.u32(m + 4 * i)) : r.u16(m + 2 * i) }
                 for _ in 0..<min(nm, 64) {
                     guard m + 8 <= end else { break }
                     let ni = Int(r.u32(m)), mi = Int(r.u32(m + 4))
                     m += 8
-                    guard m + 2 * ni <= end else { break }
+                    guard m + isz * ni <= end else { break }
                     var idx: [UInt16] = []
                     idx.reserveCapacity(ni * 3)
                     if strip {
                         if ni >= 3 {
                             for i in 0..<(ni - 2) {
-                                let a0 = r.u16(m + 2 * i), a1 = r.u16(m + 2 * i + 2), a2 = r.u16(m + 2 * i + 4)
+                                let a0 = at(i), a1 = at(i + 1), a2 = at(i + 2)
                                 if a0 == a1 || a1 == a2 || a0 == a2 || a0 >= nvv || a1 >= nvv || a2 >= nvv { continue }
                                 if i % 2 == 0 { idx += [a0, a1, a2] } else { idx += [a1, a0, a2] }
                             }
                         }
                     } else {
                         for i in 0..<(ni / 3) {
-                            let a0 = r.u16(m + 6 * i), a1 = r.u16(m + 6 * i + 2), a2 = r.u16(m + 6 * i + 4)
+                            let a0 = at(3 * i), a1 = at(3 * i + 1), a2 = at(3 * i + 2)
                             if a0 >= nvv || a1 >= nvv || a2 >= nvv { continue }
                             idx += [a0, a1, a2]
                         }
                     }
                     if !idx.isEmpty { out.mesh.parts.append(.init(material: mi, indices: idx)) }
-                    m += 2 * ni
+                    m += isz * ni
+                }
+            case 0x116 where isPC:
+                // versi PC: u8 jumlah tulang, u8 tulang dipakai, u8 bobot maks, pad, daftar tulang dipakai,
+                // indeks tulang 4 per titik, bobot 4 float per titik, lalu matriks invers per tulang
+                let nbn = Int(r.u8(c)), used = Int(r.u8(c + 1))
+                var s = c + 4 + used
+                guard nbn > 0, s + nv * 20 <= end else { break }
+                let nb = UInt16(max(1, hanimNodes.count))
+                out.weights.reserveCapacity(nv)
+                out.bones.reserveCapacity(nv)
+                for i in 0..<nv {
+                    var bi = SIMD4(UInt16(r.u8(s + 4 * i)), UInt16(r.u8(s + 4 * i + 1)), UInt16(r.u8(s + 4 * i + 2)), UInt16(r.u8(s + 4 * i + 3)))
+                    let wo = s + nv * 4 + 16 * i
+                    var w = SIMD4(r.f32(wo), r.f32(wo + 4), r.f32(wo + 8), r.f32(wo + 12))
+                    for j in 0..<4 where bi[j] >= nb || !w[j].isFinite || w[j] < 0 { bi[j] = 0; w[j] = 0 }
+                    let sum = w.x + w.y + w.z + w.w
+                    if sum > 0.001 { w /= sum } else { w = SIMD4(1, 0, 0, 0) }
+                    out.weights.append(w)
+                    out.bones.append(bi)
+                }
+                s += nv * 20
+                let old = used == 0   // format lama: 0xDEADDEAD sebelum tiap matriks
+                for _ in 0..<nbn {
+                    if old { s += 4 }
+                    guard s + 64 <= end else { break }
+                    let b = s
+                    func col(_ o: Int, _ w: Float) -> SIMD4<Float> { SIMD4(r.f32(b + o), r.f32(b + o + 4), r.f32(b + o + 8), w) }
+                    out.inverseBind.append(simd_float4x4(columns: (col(0, 0), col(16, 0), col(32, 0), col(48, 1))))
+                    s += 64
                 }
             case 0x116:
                 // versi HP: [struct 0x01] u32 ?, u32 jumlah tulang, lalu matriks 4x4 per tulang
@@ -208,6 +253,11 @@ enum PedReader {
             default: break
             }
             k += 12 + cs
+        }
+        if isPC && out.mesh.parts.isEmpty {
+            var byMat: [Int: [UInt16]] = [:]
+            for t in pcTris where Int(t.a) < nv && Int(t.b) < nv && Int(t.c) < nv { byMat[t.mat, default: []] += [t.a, t.b, t.c] }
+            for k in byMat.keys.sorted() { out.mesh.parts.append(.init(material: k, indices: byMat[k]!)) }
         }
         guard !out.mesh.positions.isEmpty, out.weights.count == out.mesh.positions.count, !out.mesh.parts.isEmpty else { return nil }
         // tulang tanpa matriks invers: hitung dari pose diam

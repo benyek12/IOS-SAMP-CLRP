@@ -397,15 +397,21 @@ final class WorldRenderer {
         return col
     }
 
+    /// Muat TXD PC model custom (sekali) dan kembalikan nama kamusnya untuk material.
+    func customTxd(_ crc: UInt32) -> String {
+        let key = String(format: "dl_%08X", crc)
+        if crc != 0, !world.tex.hasCustom(key), let txd = DLStore.shared.data(crc, kind: 2) {
+            world.tex.addCustom(key, PCTxd.read(txd))
+        }
+        return key
+    }
+
     private func customTemplate(_ id: Int32) -> SCNNode? {
         var dffCrc: UInt32 = 0, txdCrc: UInt32 = 0
         var base = 0
         guard SampBridge.dlFiles(forModel: Int(id), dff: &dffCrc, txd: &txdCrc, base: &base),
               let dff = DLStore.shared.data(dffCrc, kind: 1) else { return nil }
-        let txdKey = String(format: "dl_%08X", txdCrc)
-        if txdCrc != 0, !world.tex.hasCustom(txdKey), let txd = DLStore.shared.data(txdCrc, kind: 2) {
-            world.tex.addCustom(txdKey, PCTxd.read(txd))
-        }
+        let txdKey = customTxd(txdCrc)
         let meshes = DFFReader.read(dff)
         guard !meshes.isEmpty else { return nil }
         let n = SCNNode()

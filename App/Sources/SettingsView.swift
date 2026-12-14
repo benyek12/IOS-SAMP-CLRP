@@ -51,7 +51,7 @@ struct SettingsView: View {
                          : "Masuk sebagai client HP seperti biasa. Nyalakan kalau server menolak pemain HP.")
                         .font(.system(size: 12)).foregroundColor(Neon.textDim)
                     NeonToggleRow(title: "Model custom 0.3.DL",
-                                  subtitle: "Unduh objek custom dari server saat masuk. Skin custom masih tampil dengan skin dasarnya.",
+                                  subtitle: "Unduh objek dan skin custom dari server saat masuk, seperti client 0.3.DL.",
                                   isOn: $settings.dlModels)
                 }
 

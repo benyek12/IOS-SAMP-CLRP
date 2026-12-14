@@ -851,7 +851,7 @@ enum DFFReader {
     }
 
     /// Struktur geometri model PC: warna, UV, segitiga, lalu titik dan normal (morph target pertama).
-    private static func pcGeometry(_ r: ByteReader, _ q: Int, _ end: Int, flags: UInt16, ntri: Int, nvert: Int, lib: UInt32) -> PCVertsOut? {
+    static func pcGeometry(_ r: ByteReader, _ q: Int, _ end: Int, flags: UInt16, ntri: Int, nvert: Int, lib: UInt32) -> PCVertsOut? {
         var k = q + 16
         if lib < 0x34000 { k += 12 }   // surface properties di versi lama
         var out = PCVertsOut()

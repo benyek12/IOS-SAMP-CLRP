@@ -317,10 +317,16 @@ final class PedSystem {
         if let t = templates[skin] { return t }
         guard !building.contains(skin) else { return nil }
         building.insert(skin)
-        let entry = res.catalog.entry(skin)
+        // skin custom 0.3.DL: berkas PC yang diunduh dari server; kalau gagal dibaca, skin dasarnya
+        var dlDff: UInt32 = 0, dlTxd: UInt32 = 0, dlBase = 0
+        let isCustom = skin > 20000 && SampBridge.dlFiles(forModel: skin, dff: &dlDff, txd: &dlTxd, base: &dlBase)
+        let entry = res.catalog.entry(isCustom ? dlBase : skin)
         renderer.buildQueue.async { [weak self, weak renderer] in
             var t: PedTemplate?
-            if let entry, let renderer, let dff = renderer.worldData.img.read(entry.model + ".dff"), let m = PedReader.read(dff) {
+            if isCustom, let renderer, let dff = DLStore.shared.data(dlDff, kind: 1), let m = PedReader.read(dff) {
+                t = renderer.pedTemplate(m, txd: renderer.customTxd(dlTxd), moves: PedMoveSet.forGroup(entry?.animGroup ?? ""))
+            }
+            if t == nil, let entry, let renderer, let dff = renderer.worldData.img.read(entry.model + ".dff"), let m = PedReader.read(dff) {
                 t = renderer.pedTemplate(m, txd: entry.txd, moves: PedMoveSet.forGroup(entry.animGroup))
             }
             DispatchQueue.main.async {
