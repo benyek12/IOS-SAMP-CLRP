@@ -11,6 +11,12 @@ on:
         description: "Nomor build (angka). Kosongkan untuk memakai nomor run"
         required: false
         default: ""
+      runner:
+        description: "Mesin Mac GitHub (ganti kalau macos-15 sedang penuh)"
+        required: false
+        default: "macos-15"
+        type: choice
+        options: [macos-15, macos-14]
 
 permissions:
   contents: write
@@ -21,7 +27,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ${{ github.event.inputs.runner || 'macos-15' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
