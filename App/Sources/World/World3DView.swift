@@ -1,6 +1,7 @@
 import SwiftUI
 import SceneKit
 import Metal
+import simd
 
 /// Latar 3D di layar game: kota di sekitar posisi pemain dari server. Geser untuk memutar kamera,
 /// cubit untuk mendekat/menjauh.
@@ -92,9 +93,13 @@ struct World3DView: UIViewRepresentable {
             defer { lastStep = now }
             guard lastStep > 0 else { return }
             let dt = Float(min(0.1, now - lastStep))
-            guard let m = controller.step(dt: dt, yaw: renderer.yaw, collision: renderer.collision, inWater: area == 0) else { return }
-            renderer.setPlayer(x: m.pos.x, y: m.pos.y, z: m.pos.z, angle: m.angle)
-            onMove?(m)
+            var speed: Float = 0
+            if let m = controller.step(dt: dt, yaw: renderer.yaw, collision: renderer.collision, inWater: area == 0) {
+                renderer.setPlayer(x: m.pos.x, y: m.pos.y, z: m.pos.z, angle: m.angle)
+                onMove?(m)
+                speed = simd_length(SIMD2(m.velocity.x, m.velocity.y)) * 50
+            }
+            renderer.animatePeds(dt: dt, speed: speed, airborne: controller.airborne)
         }
 
         @objc func pan(_ g: UIPanGestureRecognizer) {

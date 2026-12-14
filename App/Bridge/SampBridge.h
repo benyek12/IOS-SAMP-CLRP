@@ -46,6 +46,7 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
     SampEventKindRemoveFromVehicle,
     SampEventKindMarkers,
     SampEventKindSetFacing,
+    SampEventKindSetSkin,
 };
 
 @interface SampScoreRow : NSObject

@@ -31,6 +31,13 @@ final class WorldRenderer {
     private var lastArea: Int32 = -1
     private var player = SCNNode()
     private var others: [Int: SCNNode] = [:]
+    /// Karakter ber-skin (pemain sendiri dan pemain lain).
+    private(set) lazy var peds = PedSystem(renderer: self, parent: root)
+    private var pedOthers = Set<Int>()
+    private var playerSpeed: Float = 0
+    private var playerAir = false
+    var buildQueue: DispatchQueue { queue }
+    var worldData: WorldData { world }
     private let water = SCNNode()
 
     // kamera orbit
@@ -108,9 +115,19 @@ final class WorldRenderer {
         updateCamera()
     }
 
+    /// Dipanggil tiap frame tampilan: gerak tubuh pemain sendiri dan pemain lain.
+    func animatePeds(dt: Float, speed: Float, airborne: Bool) {
+        playerSpeed = speed
+        playerAir = airborne
+        let shown = peds.updateMe(pos: target, angle: playerAngle, speed: speed, airborne: airborne, dt: dt)
+        player.isHidden = shown
+        pedOthers = peds.updateOthers(dt: dt, center: target)
+        for id in pedOthers { if let n = others[id] { n.removeFromParentNode(); others[id] = nil } }
+    }
+
     func setOthers(_ list: [Int: (x: Float, y: Float, color: UInt32)]) {
-        for (id, n) in others where list[id] == nil { n.removeFromParentNode(); others[id] = nil }
-        for (id, p) in list {
+        for (id, n) in others where list[id] == nil || pedOthers.contains(id) { n.removeFromParentNode(); others[id] = nil }
+        for (id, p) in list where !pedOthers.contains(id) {
             let n: SCNNode
             if let e = others[id] { n = e } else {
                 n = SCNNode(geometry: SCNCapsule(capRadius: 0.35, height: 1.8))
@@ -123,7 +140,7 @@ final class WorldRenderer {
             let c = p.color
             n.geometry?.firstMaterial?.diffuse.contents = UIColor(red: CGFloat((c >> 24) & 255) / 255, green: CGFloat((c >> 16) & 255) / 255,
                                                                   blue: CGFloat((c >> 8) & 255) / 255, alpha: 1)
-            n.position = SCNVector3(p.x, p.y, target.z)
+            n.position = SCNVector3(p.x, p.y, PedLive.shared.remotes[id]?.pos.z ?? target.z)
         }
     }
 
@@ -336,7 +353,7 @@ final class WorldRenderer {
     if (_output.color.a < 0.35) { discard_fragment(); }
     """
 
-    private func material(_ m: ModelMesh.Material, txd: String, prelit: Bool) -> SCNMaterial {
+    func material(_ m: ModelMesh.Material, txd: String, prelit: Bool) -> SCNMaterial {
         let mat = SCNMaterial()
         mat.lightingModel = prelit ? .constant : .lambert
         mat.isDoubleSided = true

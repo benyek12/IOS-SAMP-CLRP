@@ -71,6 +71,7 @@ static SampEventKind kindOf(SampEvent::Type t) {
         case T::RemoveFromVehicle: return SampEventKindRemoveFromVehicle;
         case T::Markers: return SampEventKindMarkers;
         case T::SetFacing: return SampEventKindSetFacing;
+        case T::SetSkin: return SampEventKindSetSkin;
         default: return SampEventKindOther;
     }
 }

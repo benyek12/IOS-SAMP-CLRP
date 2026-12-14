@@ -78,6 +78,7 @@ final class SampSession: ObservableObject {
         chat.removeAll(); textDraws.removeAll(); gameTexts.removeAll(); scores.removeAll()
         dialog = nil; tdSelectColor = nil; classSelect = false; hasPos = false
         map.reset()
+        PedLive.shared.reset()
         health = 100; armour = 0; money = 0; wanted = 0
         phase = .connecting
         addChat("{00E5FF}Menyambung ke \(server.title) (\(server.key))...")
@@ -177,6 +178,11 @@ final class SampSession: ObservableObject {
     }
 
     private func handle(_ e: SampEventObj) {
+        switch e.kind {
+        case .joined, .spawnInfo, .setSkin, .playerIn, .playerOut, .remoteSync:
+            PedLive.shared.handle(e)
+        default: break
+        }
         switch e.kind {
         case .status:
             if !e.text.isEmpty { addChat("{A9B3D6}" + e.text) }

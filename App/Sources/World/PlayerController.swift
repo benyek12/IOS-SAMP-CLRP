@@ -28,6 +28,9 @@ final class PlayerController {
     private var jumpKeyUntil: CFTimeInterval = 0
     private var valid = false
 
+    /// Sedang di udara (lompat/jatuh) cukup lama untuk animasi jatuh.
+    var airborne: Bool { valid && !grounded && vz < -4 }
+
     let hipHeight: Float = 1.0
     let radius: Float = 0.35
 
