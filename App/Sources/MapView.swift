@@ -147,11 +147,12 @@ struct RadarView: View {
 
     /// Panah di tepi radar kalau tujuan di luar jangkauan.
     @ViewBuilder private func edgeArrow(me: MapLive.Me, t: MapLive.Point) -> some View {
-        let dx = CGFloat(t.x - me.x), dy = CGFloat(t.y - me.y)
-        let dist = (dx * dx + dy * dy).squareRoot()
+        let dx: CGFloat = CGFloat(t.x) - CGFloat(me.x)
+        let dy: CGFloat = CGFloat(t.y) - CGFloat(me.y)
+        let dist: CGFloat = hypot(dx, dy)
         if dist > range * 0.9 {
-            let ang = atan2(-dy, dx)  // layar: y ke bawah
-            let r = diameter / 2 - 9
+            let ang: CGFloat = atan2(-dy, dx)  // layar: y ke bawah
+            let r: CGFloat = diameter / 2 - 9
             Image(systemName: "arrowtriangle.right.fill")
                 .font(.system(size: 12)).foregroundColor(Neon.magenta)
                 .shadow(color: Neon.magenta, radius: 4)
@@ -234,8 +235,7 @@ struct FullMapView: View {
     private var footer: some View {
         VStack(spacing: 8) {
             if let t = live.target, let me = live.me {
-                let d = Int(((t.x - me.x) * (t.x - me.x) + (t.y - me.y) * (t.y - me.y)).squareRoot())
-                Text("\(targetName) · \(d) m · \(assets.placeName(x: t.x, y: t.y))")
+                Text(targetLine(t, from: me))
                     .font(BenyekFont.condensed(15)).foregroundColor(Neon.text).lineLimit(1)
             } else {
                 Text("Ketuk peta untuk memberi tanda tujuan").font(.system(size: 12)).foregroundColor(Neon.textDim)
@@ -254,6 +254,14 @@ struct FullMapView: View {
         }
         .padding(14)
         .background(LinearGradient(colors: [Neon.night.opacity(0), Neon.night.opacity(0.95)], startPoint: .top, endPoint: .bottom))
+    }
+
+    private func targetLine(_ t: MapLive.Point, from me: MapLive.Me) -> String {
+        let dx: Double = Double(t.x) - Double(me.x)
+        let dy: Double = Double(t.y) - Double(me.y)
+        let d: Int = Int(hypot(dx, dy))
+        let place: String = assets.placeName(x: t.x, y: t.y)
+        return "\(targetName) · \(d) m · \(place)"
     }
 
     private var targetName: String {
