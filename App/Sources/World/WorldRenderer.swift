@@ -378,6 +378,25 @@ final class WorldRenderer {
         return result
     }
 
+    private var customCols: [Int32: ColModel?] = [:]
+    private let customColLock = NSLock()
+
+    /// Collision model custom 0.3.DL (tertanam di dff-nya; kalau tidak ada, collision model dasar).
+    func customCollision(_ id: Int32) -> ColModel? {
+        customColLock.lock()
+        if let c = customCols[id] { customColLock.unlock(); return c }
+        customColLock.unlock()
+        var dffCrc: UInt32 = 0, txdCrc: UInt32 = 0
+        var base = 0
+        var col: ColModel?
+        if SampBridge.dlFiles(forModel: Int(id), dff: &dffCrc, txd: &txdCrc, base: &base) {
+            if let dff = DLStore.shared.data(dffCrc, kind: 1) { col = DFFReader.embeddedCol(dff) }
+            if col == nil, base >= 0, let m = world.index.models[Int32(base)] { col = collision.baseCol(m.name) }
+        }
+        customColLock.lock(); customCols[id] = col; customColLock.unlock()
+        return col
+    }
+
     private func customTemplate(_ id: Int32) -> SCNNode? {
         var dffCrc: UInt32 = 0, txdCrc: UInt32 = 0
         var base = 0

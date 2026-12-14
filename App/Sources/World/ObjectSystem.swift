@@ -252,10 +252,17 @@ final class ObjectSystem {
             if o.vehicle < 0 {
                 if p.moving {
                     if collided[id] != nil { renderer.collision.removeObject(id); collided[id] = nil }
-                } else if collided[id] != o.seq, simd_distance(SIMD2(p.pos.x, p.pos.y), c2) < collisionRadius,
-                          let m = renderer.worldData.index.models[Int32(o.model)] {
-                    collided[id] = o.seq
-                    renderer.collision.setObject(id, model: m.name, pos: p.pos, rot: p.rot, queue: renderer.buildQueue)
+                } else if collided[id] != o.seq, simd_distance(SIMD2(p.pos.x, p.pos.y), c2) < collisionRadius {
+                    if o.model < 0 {
+                        collided[id] = o.seq
+                        let model = Int32(o.model)
+                        renderer.collision.setObject(id, pos: p.pos, rot: p.rot, queue: renderer.buildQueue) { [weak renderer] in
+                            renderer?.customCollision(model)
+                        }
+                    } else if let m = renderer.worldData.index.models[Int32(o.model)] {
+                        collided[id] = o.seq
+                        renderer.collision.setObject(id, model: m.name, pos: p.pos, rot: p.rot, queue: renderer.buildQueue)
+                    }
                 }
             }
         }

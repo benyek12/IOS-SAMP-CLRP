@@ -888,6 +888,28 @@ enum DFFReader {
         return out
     }
 
+    /// Collision yang tertanam di dff (chunk 0x253F2FA), dipakai model custom 0.3.DL.
+    static func embeddedCol(_ d: Data) -> ColModel? {
+        let pat: [UInt8] = [0xFA, 0xF2, 0x53, 0x02]
+        let n = d.count
+        guard n > 24 else { return nil }
+        return d.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> ColModel? in
+            let b = raw.bindMemory(to: UInt8.self)
+            var i = 0
+            while i + 20 <= n {
+                if b[i] == pat[0] && b[i + 1] == pat[1] && b[i + 2] == pat[2] && b[i + 3] == pat[3] {
+                    let size = Int(UInt32(b[i + 4]) | UInt32(b[i + 5]) << 8 | UInt32(b[i + 6]) << 16 | UInt32(b[i + 7]) << 24)
+                    let q = i + 12
+                    if size > 32, q + size <= n, b[q] == 0x43, b[q + 1] == 0x4F, b[q + 2] == 0x4C {   // "COL"
+                        return ColLibrary.parse(Data(b[q..<(q + size)]))
+                    }
+                }
+                i += 1
+            }
+            return nil
+        }
+    }
+
     private static func find(_ d: Data, from: Int, end: Int, version: UInt32 = 0x1803FFFF) -> Int? {
         let pat: [UInt8] = [UInt8(version & 0xFF), UInt8((version >> 8) & 0xFF), UInt8((version >> 16) & 0xFF), UInt8(version >> 24)]
         var i = max(from + 8, 8)
@@ -1056,7 +1078,15 @@ final class ColLibrary {
     var count: Int { where_.count }
 
     func load(_ name: String) -> ColModel? {
-        guard let w = where_[name], let d = img.raw(w.item, from: w.offset, count: w.size), d.count >= 120 else { return nil }
+        guard let w = where_[name], let d = img.raw(w.item, from: w.offset, count: w.size) else { return nil }
+        return Self.parse(d)
+    }
+
+    /// Satu model COL2/COL3 (dari .col atau tertanam di dff).
+    static func parse(_ d: Data) -> ColModel? {
+        guard d.count >= 120 else { return nil }
+        let tag = d.prefix(4)
+        guard tag == Data("COL2".utf8) || tag == Data("COL3".utf8) || tag == Data("COL4".utf8) else { return nil }
         let r = ByteReader(d: d)
         let base = 4
         let nb = Int(r.u16(74)), nf = Int(r.u16(76))

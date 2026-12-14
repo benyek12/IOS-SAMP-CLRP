@@ -99,10 +99,15 @@ final class WorldCollision {
 
     /// Pasang / pindahkan collision objek server. Dibangun di `queue`.
     func setObject(_ id: Int, model: String, pos: SIMD3<Float>, rot: simd_quatf, queue: DispatchQueue) {
+        setObject(id, pos: pos, rot: rot, queue: queue) { [weak self] in self?.colModel(model) }
+    }
+
+    /// Collision objek dari sumber lain (model custom 0.3.DL); `load` dijalankan di antrean build.
+    func setObject(_ id: Int, pos: SIMD3<Float>, rot: simd_quatf, queue: DispatchQueue, load: @escaping () -> ColModel?) {
         let gen = (objectGen[id] ?? 0) + 1
         objectGen[id] = gen
         queue.async { [weak self] in
-            guard let self, let col = self.colModel(model) else { return }
+            guard let self, let col = load() else { return }
             let cell = CollisionCell()
             Self.add(col, rot: rot, pos: pos, to: cell)
             DispatchQueue.main.async {
@@ -123,6 +128,8 @@ final class WorldCollision {
         objectCells.removeAll()
         cellsDirty = true
     }
+
+    func baseCol(_ name: String) -> ColModel? { colModel(name) }
 
     private func colModel(_ name: String) -> ColModel? {
         lock.lock()
