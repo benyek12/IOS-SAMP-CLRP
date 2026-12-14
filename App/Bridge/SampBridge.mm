@@ -87,6 +87,17 @@ static SampEventKind kindOf(SampEvent::Type t) {
         case T::ObjectMaterial: return SampEventKindObjectMaterial;
         case T::RemoveBuilding: return SampEventKindRemoveBuilding;
         case T::DlFileUrl: return SampEventKindDlFileUrl;
+        case T::PickupCreate: return SampEventKindPickupCreate;
+        case T::PickupDestroy: return SampEventKindPickupDestroy;
+        case T::LabelShow: return SampEventKindLabelShow;
+        case T::LabelHide: return SampEventKindLabelHide;
+        case T::ChatBubble: return SampEventKindChatBubble;
+        case T::NameTags: return SampEventKindNameTags;
+        case T::NameTagShow: return SampEventKindNameTagShow;
+        case T::ActorShow: return SampEventKindActorShow;
+        case T::ActorHide: return SampEventKindActorHide;
+        case T::ActorPos: return SampEventKindActorPos;
+        case T::ActorAngle: return SampEventKindActorAngle;
         default: return SampEventKindOther;
     }
 }
@@ -360,6 +371,10 @@ static SampEventKind kindOf(SampEvent::Type t) {
 
 - (void)exitVehicle:(NSInteger)vehicleId {
     if (_client && vehicleId >= 0) _client->exitVehicle(static_cast<uint16_t>(vehicleId));
+}
+
+- (void)pickUpPickup:(NSInteger)pickupId {
+    if (_client && pickupId >= 0) _client->pickUpPickup(static_cast<int>(pickupId));
 }
 
 - (void)setInVehicle:(NSInteger)vehicleId seat:(NSInteger)seat {

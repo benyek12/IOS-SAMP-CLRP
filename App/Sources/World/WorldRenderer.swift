@@ -37,6 +37,8 @@ final class WorldRenderer {
     private(set) lazy var vehicles = VehicleSystem(renderer: self, parent: root)
     /// Objek dari server (CreateObject / MoveObject).
     private(set) lazy var objects = ObjectSystem(renderer: self, parent: root)
+    /// Label 3D, pickup, nama pemain, balon chat.
+    private(set) lazy var labels = LabelSystem(renderer: self, parent: root)
     /// Gedung bawaan yang dihapus server.
     private var removals: [WorldRemoval] = []
     /// Kamera ikut di belakang kendaraan kalau tidak digeser pemain beberapa saat.
@@ -131,6 +133,8 @@ final class WorldRenderer {
         player.isHidden = shown
         pedOthers = peds.updateOthers(dt: dt, center: target)
         for id in pedOthers { if let n = others[id] { n.removeFromParentNode(); others[id] = nil } }
+        let c = cameraNode.simdPosition
+        labels.update(dt: dt, me: target, camera: SIMD3(c.x, -c.z, c.y))
     }
 
     /// Gerak semua kendaraan, dipanggil tiap frame sebelum karakter.

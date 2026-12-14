@@ -81,6 +81,9 @@ final class SampSession: ObservableObject {
         dialog = nil; tdSelectColor = nil; classSelect = false; hasPos = false
         map.reset()
         PedLive.shared.reset()
+        LabelLive.shared.reset()
+        let b = bridge
+        LabelLive.shared.onPickup = { id in b.pickUpPickup(id) }
         VehicleLive.shared.reset()
         ObjectLive.shared.reset()
         health = 100; armour = 0; money = 0; wanted = 0
@@ -222,8 +225,15 @@ final class SampSession: ObservableObject {
 
     private func handle(_ e: SampEventObj) {
         switch e.kind {
-        case .joined, .spawnInfo, .setSkin, .playerIn, .playerOut, .remoteSync:
+        case .joined, .spawnInfo, .setSkin, .playerIn, .playerOut, .remoteSync,
+             .actorShow, .actorHide, .actorPos, .actorAngle:
             PedLive.shared.handle(e)
+        default: break
+        }
+        switch e.kind {
+        case .labelShow, .labelHide, .pickupCreate, .pickupDestroy, .chatBubble, .nameTags, .nameTagShow, .playerOut,
+             .playerInfo, .playerIn:
+            LabelLive.shared.handle(e)
         default: break
         }
         switch e.kind {

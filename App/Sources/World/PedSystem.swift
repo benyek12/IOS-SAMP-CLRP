@@ -14,6 +14,8 @@ final class PedLive {
         var vehicle = -1
         var seat = 0
     }
+    /// Sama dengan kActorBase di klien C++: id aktor sudah ditambah angka ini.
+    static let actorBase = 30000
     var myId = -1
     var mySkin = 0
     var remotes: [Int: Remote] = [:]
@@ -33,6 +35,15 @@ final class PedLive {
             remotes[e.a] = Remote(pos: SIMD3(e.x, e.y, e.z), angle: e.angle, skin: e.b, inVehicle: false, stamp: now)
         case .playerOut:
             remotes.removeValue(forKey: e.a)
+        // aktor (CreateActor): karakter diam dari server, disimpan di samping pemain dengan id terpisah
+        case .actorShow:
+            remotes[e.a] = Remote(pos: SIMD3(e.x, e.y, e.z), angle: e.angle, skin: e.b, inVehicle: false, stamp: now)
+        case .actorHide:
+            remotes.removeValue(forKey: e.a)
+        case .actorPos:
+            remotes[e.a]?.pos = SIMD3(e.x, e.y, e.z)
+        case .actorAngle:
+            remotes[e.a]?.angle = e.angle
         case .remoteSync:
             var r = remotes[e.a] ?? Remote(pos: SIMD3(e.x, e.y, e.z), angle: 0, skin: 0, inVehicle: false, stamp: now)
             r.pos = SIMD3(e.x, e.y, e.z)
@@ -217,6 +228,12 @@ final class PedSystem {
     }
 
     var ready: Bool { res != nil }
+
+    /// Posisi pemain lain seperti yang sedang digambar (untuk nama dan label di atas kepala).
+    func shownPos(_ id: Int) -> SIMD3<Float>? {
+        guard let s = others[id], s.placed, let inst = s.inst, !inst.node.isHidden else { return nil }
+        return s.shown
+    }
 
     /// Pemain sendiri. `speed` dalam m/s.
     func updateMe(pos: SIMD3<Float>, angle: Float, speed: Float, airborne: Bool, dt: Float,

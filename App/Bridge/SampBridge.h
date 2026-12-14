@@ -62,6 +62,18 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
     SampEventKindRemoveBuilding,
     // ---- model custom 0.3.DL ----
     SampEventKindDlFileUrl,
+    // ---- label 3D, pickup, nama, aktor ----
+    SampEventKindPickupCreate,
+    SampEventKindPickupDestroy,
+    SampEventKindLabelShow,
+    SampEventKindLabelHide,
+    SampEventKindChatBubble,
+    SampEventKindNameTags,
+    SampEventKindNameTagShow,
+    SampEventKindActorShow,
+    SampEventKindActorHide,
+    SampEventKindActorPos,
+    SampEventKindActorAngle,
 };
 
 /// Material objek (SetObjectMaterial): ganti tekstur bagian ke-index dengan tekstur dari txd lain.
@@ -192,6 +204,8 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
 /// Naik (OnPlayerEnterVehicle) / turun (OnPlayerExitVehicle).
 - (void)enterVehicle:(NSInteger)vehicleId passenger:(BOOL)passenger;
 - (void)exitVehicle:(NSInteger)vehicleId;
+/// OnPlayerPickUpPickup: pemain menyentuh pickup.
+- (void)pickUpPickup:(NSInteger)pickupId;
 /// Dimasukkan/dikeluarkan server (PutPlayerInVehicle / RemovePlayerFromVehicle): ganti jenis sinkron tanpa RPC.
 /// seat < 0 = kembali jalan kaki.
 - (void)setInVehicle:(NSInteger)vehicleId seat:(NSInteger)seat;
