@@ -24,7 +24,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Pilih Xcode
         run: |
@@ -78,12 +78,6 @@ jobs:
           ls -l "$NAME"
           shasum -a 256 "$NAME" | tee "$NAME.sha256"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.ipa.outputs.name }}
-          path: ${{ steps.ipa.outputs.name }}
-          retention-days: 14
 
       - name: Simpan ke GitHub Release
         env:
