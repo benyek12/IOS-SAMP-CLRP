@@ -154,7 +154,7 @@ struct MoveButtons: View {
         HStack(spacing: 14) {
             Text("LARI").font(BenyekFont.condensed(15)).foregroundColor(.white)
                 .frame(width: 62, height: 62)
-                .background(Circle().fill(sprinting ? Neon.buttonFill : Neon.glass))
+                .background(Circle().fill(Neon.glass).overlay(Circle().fill(Neon.buttonFill).opacity(sprinting ? 1 : 0)))
                 .overlay(Circle().stroke(Neon.edge, lineWidth: 1.2))
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { _ in if !sprinting { sprinting = true; PlayerInput.shared.sprint = true } }
