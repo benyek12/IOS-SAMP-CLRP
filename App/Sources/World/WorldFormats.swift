@@ -890,24 +890,22 @@ enum DFFReader {
 
     /// Collision yang tertanam di dff (chunk 0x253F2FA), dipakai model custom 0.3.DL.
     static func embeddedCol(_ d: Data) -> ColModel? {
-        let pat: [UInt8] = [0xFA, 0xF2, 0x53, 0x02]
+        let r = ByteReader(d: d)
         let n = d.count
-        guard n > 24 else { return nil }
-        return d.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> ColModel? in
-            let b = raw.bindMemory(to: UInt8.self)
-            var i = 0
-            while i + 20 <= n {
-                if b[i] == pat[0] && b[i + 1] == pat[1] && b[i + 2] == pat[2] && b[i + 3] == pat[3] {
-                    let size = Int(UInt32(b[i + 4]) | UInt32(b[i + 5]) << 8 | UInt32(b[i + 6]) << 16 | UInt32(b[i + 7]) << 24)
-                    let q = i + 12
-                    if size > 32, q + size <= n, b[q] == 0x43, b[q + 1] == 0x4F, b[q + 2] == 0x4C {   // "COL"
-                        return ColLibrary.parse(Data(b[q..<(q + size)]))
-                    }
+        var i = 0
+        while i + 20 <= n {
+            if r.u32(i) == 0x0253F2FA {
+                let size = Int(r.u32(i + 4))
+                let q = i + 12
+                let isCol = r.u8(q) == 0x43 && r.u8(q + 1) == 0x4F && r.u8(q + 2) == 0x4C   // "COL"
+                if size > 32, q + size <= n, isCol {
+                    let start = d.startIndex + q
+                    return ColLibrary.parse(d.subdata(in: start..<(start + size)))
                 }
-                i += 1
             }
-            return nil
+            i += 1
         }
+        return nil
     }
 
     private static func find(_ d: Data, from: Int, end: Int, version: UInt32 = 0x1803FFFF) -> Int? {
