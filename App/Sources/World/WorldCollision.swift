@@ -27,6 +27,18 @@ final class CollisionCell {
     }
 }
 
+/// Gedung bawaan yang dihapus server (RemoveBuildingForPlayer): model -1 = semua model.
+struct WorldRemoval {
+    let model: Int32
+    let pos: SIMD3<Float>
+    let radius: Float
+
+    static func hides(_ list: [WorldRemoval], _ inst: WorldInstance) -> Bool {
+        for r in list where (r.model == -1 || r.model == inst.model) && simd_distance(r.pos, inst.pos) <= r.radius { return true }
+        return false
+    }
+}
+
 final class WorldCollision {
     private let world: WorldData
     private let cols: ColLibrary
@@ -35,6 +47,14 @@ final class WorldCollision {
     private(set) var cells: [Int64: CollisionCell] = [:]
     private var building = Set<Int64>()
     private var area: Int32 = -1
+    /// Objek dari server (CreateObject), satu sel per objek.
+    private(set) var objectCells: [Int: CollisionCell] = [:]
+    private var objectGen: [Int: Int] = [:]
+    /// Gedung yang dihapus server (RemoveBuildingForPlayer).
+    private var removals: [WorldRemoval] = []
+    private var cellsAll: [CollisionCell] = []
+    private var cellsDirty = true
+    private let lock = NSLock()
 
     init(world: WorldData, cols: ColLibrary) {
         self.world = world
@@ -43,23 +63,89 @@ final class WorldCollision {
 
     /// Panggil di main thread; sel dibangun di `queue`.
     func update(center: SIMD2<Float>, area newArea: Int32, queue: DispatchQueue) {
-        if newArea != area { cells.removeAll(); area = newArea }
+        if newArea != area { cells.removeAll(); area = newArea; cellsDirty = true }
         let cs = world.index.cellSize
         let cx = Int32((center.x / cs).rounded(.down)), cy = Int32((center.y / cs).rounded(.down))
         var want = Set<Int64>()
         for x in (cx - 2)...(cx + 2) { for y in (cy - 2)...(cy + 2) { want.insert(WorldIndex.cellKey(x, y)) } }
-        for k in cells.keys where !want.contains(k) { cells[k] = nil }
+        for k in cells.keys where !want.contains(k) { cells[k] = nil; cellsDirty = true }
         let a = area
+        let rem = removals
         for k in want where cells[k] == nil && !building.contains(k) {
             building.insert(k)
             queue.async { [weak self] in
                 guard let self else { return }
-                let cell = self.build(k, area: a)
+                let cell = self.build(k, area: a, removals: rem)
                 DispatchQueue.main.async {
                     self.building.remove(k)
-                    if self.area == a { self.cells[k] = cell }
+                    if self.area == a && self.removals.count == rem.count { self.cells[k] = cell; self.cellsDirty = true }
                 }
             }
+        }
+    }
+
+    /// Semua sel yang dipakai untuk tabrakan: kota di sekitar pemain dan objek server.
+    var allCells: [CollisionCell] {
+        if cellsDirty { cellsAll = Array(cells.values) + Array(objectCells.values); cellsDirty = false }
+        return cellsAll
+    }
+
+    /// Daftar gedung yang dihapus server berubah: sel kota dibangun ulang.
+    func setRemovals(_ list: [WorldRemoval]) {
+        removals = list
+        cells.removeAll()
+        cellsDirty = true
+    }
+
+    /// Pasang / pindahkan collision objek server. Dibangun di `queue`.
+    func setObject(_ id: Int, model: String, pos: SIMD3<Float>, rot: simd_quatf, queue: DispatchQueue) {
+        let gen = (objectGen[id] ?? 0) + 1
+        objectGen[id] = gen
+        queue.async { [weak self] in
+            guard let self, let col = self.colModel(model) else { return }
+            let cell = CollisionCell()
+            Self.add(col, rot: rot, pos: pos, to: cell)
+            DispatchQueue.main.async {
+                guard self.objectGen[id] == gen else { return }
+                self.objectCells[id] = cell
+                self.cellsDirty = true
+            }
+        }
+    }
+
+    func removeObject(_ id: Int) {
+        objectGen[id] = (objectGen[id] ?? 0) + 1
+        if objectCells.removeValue(forKey: id) != nil { cellsDirty = true }
+    }
+
+    func removeAllObjects() {
+        for k in objectCells.keys { objectGen[k] = (objectGen[k] ?? 0) + 1 }
+        objectCells.removeAll()
+        cellsDirty = true
+    }
+
+    private func colModel(_ name: String) -> ColModel? {
+        lock.lock()
+        if let c = colCache[name] { lock.unlock(); return c }
+        lock.unlock()
+        let c = cols.load(name)
+        lock.lock(); colCache[name] = c; lock.unlock()
+        return c
+    }
+
+    private static func add(_ col: ColModel, rot q: simd_quatf, pos t: SIMD3<Float>, to cell: CollisionCell) {
+        func w(_ v: SIMD3<Float>) -> SIMD3<Float> { q.act(v) + t }
+        let wv = col.verts.map(w)
+        for f in col.faces {
+            let ia = Int(f.x), ib = Int(f.y), ic = Int(f.z)
+            guard ia < wv.count, ib < wv.count, ic < wv.count else { continue }
+            cell.add(wv[ia], wv[ib], wv[ic])
+        }
+        for b in col.boxes {
+            let lo = b.min, hi = b.max
+            let p = (0..<8).map { k in w(SIMD3(k & 1 == 0 ? lo.x : hi.x, k & 2 == 0 ? lo.y : hi.y, k & 4 == 0 ? lo.z : hi.z)) }
+            let quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+            for (a, b2, c, d) in quads { cell.add(p[a], p[b2], p[c]); cell.add(p[a], p[c], p[d]) }
         }
     }
 
@@ -71,32 +157,20 @@ final class WorldCollision {
         return true
     }
 
-    private func build(_ key: Int64, area: Int32) -> CollisionCell {
+    private func build(_ key: Int64, area: Int32, removals: [WorldRemoval]) -> CollisionCell {
         let cell = CollisionCell()
         let idx = world.index
         for i in idx.cells[key] ?? [] {
             let inst = idx.instances[Int(i)]
             let visible = area == 0 ? (inst.area == 0 || inst.area == 13) : inst.area == area
             guard visible, let m = idx.models[inst.model], !m.isLOD else { continue }
-            let col: ColModel?
-            if let c = colCache[m.name] { col = c } else { col = cols.load(m.name); colCache[m.name] = col }
-            guard let col else { continue }
-            let q = inst.rot, t = inst.pos
-            func w(_ v: SIMD3<Float>) -> SIMD3<Float> { q.act(v) + t }
-            let wv = col.verts.map(w)
-            for f in col.faces {
-                let ia = Int(f.x), ib = Int(f.y), ic = Int(f.z)
-                guard ia < wv.count, ib < wv.count, ic < wv.count else { continue }
-                cell.add(wv[ia], wv[ib], wv[ic])
-            }
-            for b in col.boxes {
-                let lo = b.min, hi = b.max
-                let p = (0..<8).map { k in w(SIMD3(k & 1 == 0 ? lo.x : hi.x, k & 2 == 0 ? lo.y : hi.y, k & 4 == 0 ? lo.z : hi.z)) }
-                let quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
-                for (a, b2, c, d) in quads { cell.add(p[a], p[b2], p[c]); cell.add(p[a], p[c], p[d]) }
-            }
+            if WorldRemoval.hides(removals, inst) { continue }
+            guard let col = colModel(m.name) else { continue }
+            Self.add(col, rot: inst.rot, pos: inst.pos, to: cell)
         }
+        lock.lock()
         if colCache.count > 4000 { colCache.removeAll() }
+        lock.unlock()
         return cell
     }
 
@@ -106,7 +180,7 @@ final class WorldCollision {
     func ground(_ x: Float, _ y: Float, maxZ: Float) -> Float? {
         let k = CollisionCell.key(x, y)
         var best: Float?
-        for cell in cells.values {
+        for cell in allCells {
             guard let list = cell.buckets[k] else { continue }
             for i in list {
                 let t = cell.tris[Int(i)]
@@ -131,7 +205,7 @@ final class WorldCollision {
         let x0 = Int32(((c.x - r) / CollisionCell.bucket).rounded(.down)), x1 = Int32(((c.x + r) / CollisionCell.bucket).rounded(.down))
         let y0 = Int32(((c.y - r) / CollisionCell.bucket).rounded(.down)), y1 = Int32(((c.y + r) / CollisionCell.bucket).rounded(.down))
         for _ in 0..<2 {
-            for cell in cells.values {
+            for cell in allCells {
                 var seen = Set<Int32>()
                 for bx in x0...x1 {
                     for by in y0...y1 {

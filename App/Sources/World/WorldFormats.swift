@@ -44,40 +44,83 @@ struct ByteReader {
 // MARK: - IMG
 
 final class ImgArchive {
-    struct Item { let offset: Int64; let size: Int }
-    let file: RandomFile
+    struct Item { let file: Int; let offset: Int64; let size: Int }
+    let files: [RandomFile]
     private(set) var items: [String: Item] = [:]
 
-    init?(_ url: URL) {
-        guard let f = RandomFile(url), let head = f.read(0, 8) else { return nil }
-        let h = ByteReader(d: head)
-        guard head.prefix(4) == Data("VER2".utf8) else { return nil }
-        let n = Int(h.u32(4))
-        guard n > 0, n < 200_000, let dir = f.read(8, n * 32) else { return nil }
-        let r = ByteReader(d: dir)
-        file = f
-        items.reserveCapacity(n)
-        for i in 0..<n {
-            let b = i * 32
-            let off = Int64(r.u32(b)) * 2048
-            let sz = Int(r.u16(b + 4)) * 2048
-            var name = ""
-            for k in 0..<24 {
-                let c = r.u8(b + 8 + k)
-                if c == 0 { break }
-                name.append(Character(UnicodeScalar(c)))
+    convenience init?(_ url: URL) { self.init([url]) }
+
+    /// Beberapa arsip IMG dibaca sebagai satu. Nama yang sama: arsip pertama yang menang.
+    init?(_ urls: [URL]) {
+        var fs: [RandomFile] = []
+        for url in urls {
+            guard let f = RandomFile(url), let head = f.read(0, 8) else { continue }
+            let h = ByteReader(d: head)
+            guard head.prefix(4) == Data("VER2".utf8) else { continue }
+            let n = Int(h.u32(4))
+            guard n > 0, n < 200_000, let dir = f.read(8, n * 32) else { continue }
+            let r = ByteReader(d: dir)
+            let fi = fs.count
+            fs.append(f)
+            items.reserveCapacity(items.count + n)
+            for i in 0..<n {
+                let b = i * 32
+                let off = Int64(r.u32(b)) * 2048
+                let sz = Int(r.u16(b + 4)) * 2048
+                var name = ""
+                for k in 0..<24 {
+                    let c = r.u8(b + 8 + k)
+                    if c == 0 { break }
+                    name.append(Character(UnicodeScalar(c)))
+                }
+                let key = name.lowercased()
+                if items[key] == nil { items[key] = Item(file: fi, offset: off, size: sz) }
             }
-            items[name.lowercased()] = Item(offset: off, size: sz)
         }
+        guard !fs.isEmpty else { return nil }
+        files = fs
+    }
+
+    /// Potongan mentah dari salah satu arsip (dipakai pembaca collision).
+    func raw(_ it: Item, from: Int64 = 0, count: Int? = nil) -> Data? {
+        let f = files[it.file]
+        let start = it.offset + from
+        guard start < f.size else { return nil }
+        let n = min(count ?? (it.size - Int(from)), Int(f.size - start))
+        return n > 0 ? f.read(start, n) : nil
     }
 
     func read(_ name: String) -> Data? {
         guard let it = items[name.lowercased()] else { return nil }
-        return file.read(it.offset, min(it.size, Int(file.size - it.offset)))
+        return raw(it)
     }
 }
 
 // MARK: - tekstur
+/// Beberapa database tekstur (gta3, gta_int, samp) dicari berurutan. Kunci hasil resolve diberi awalan nomor database.
+final class TexSet {
+    let dbs: [TexDB]
+    init(_ dbs: [TexDB]) { self.dbs = dbs }
+
+    func resolve(_ name: String, txd: String?) -> String? {
+        // "nama_txd" di semua database dulu, baru nama saja, supaya nama umum tidak salah ambil dari database lain
+        var cands: [String] = []
+        if let txd, !txd.isEmpty { cands.append("\(name)_\(txd)") }
+        cands.append(name)
+        for c in cands {
+            for (i, db) in dbs.enumerated() {
+                if let k = db.resolve(c, txd: nil) { return "\(i)|\(k)" }
+            }
+        }
+        return nil
+    }
+
+    func load(_ key: String) -> TexImage? {
+        guard let bar = key.firstIndex(of: "|"), let i = Int(key[..<bar]), i < dbs.count else { return nil }
+        return dbs[i].load(String(key[key.index(after: bar)...]))
+    }
+}
+
 
 struct TexImage {
     enum Format { case dxt1, dxt5, rgb565 }
@@ -661,12 +704,12 @@ struct ColModel {
 
 final class ColLibrary {
     private let img: ImgArchive
-    private var where_: [String: (offset: Int64, size: Int)] = [:]
+    private var where_: [String: (item: ImgArchive.Item, offset: Int64, size: Int)] = [:]
 
     init(img: ImgArchive) {
         self.img = img
         for (name, it) in img.items where name.hasSuffix(".col") {
-            guard let d = img.file.read(it.offset, min(it.size, Int(img.file.size - it.offset))) else { continue }
+            guard let d = img.raw(it) else { continue }
             let r = ByteReader(d: d)
             var p = 0
             while p + 32 <= d.count {
@@ -681,7 +724,7 @@ final class ColLibrary {
                         nm.append(Character(UnicodeScalar(c)))
                     }
                     let key = nm.lowercased()
-                    if where_[key] == nil { where_[key] = (it.offset + Int64(p), size + 8) }
+                    if where_[key] == nil { where_[key] = (it, Int64(p), size + 8) }
                 }
                 p += 8 + size
             }
@@ -691,7 +734,7 @@ final class ColLibrary {
     var count: Int { where_.count }
 
     func load(_ name: String) -> ColModel? {
-        guard let w = where_[name], let d = img.file.read(w.offset, w.size), d.count >= 120 else { return nil }
+        guard let w = where_[name], let d = img.raw(w.item, from: w.offset, count: w.size), d.count >= 120 else { return nil }
         let r = ByteReader(d: d)
         let base = 4
         let nb = Int(r.u16(74)), nf = Int(r.u16(76))

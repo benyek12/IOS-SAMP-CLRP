@@ -75,6 +75,14 @@ static SampEventKind kindOf(SampEvent::Type t) {
         case T::Markers: return SampEventKindMarkers;
         case T::SetFacing: return SampEventKindSetFacing;
         case T::SetSkin: return SampEventKindSetSkin;
+        case T::ObjectCreate: return SampEventKindObjectCreate;
+        case T::ObjectDestroy: return SampEventKindObjectDestroy;
+        case T::ObjectPos: return SampEventKindObjectPos;
+        case T::ObjectRot: return SampEventKindObjectRot;
+        case T::ObjectMove: return SampEventKindObjectMove;
+        case T::ObjectStop: return SampEventKindObjectStop;
+        case T::ObjectMaterial: return SampEventKindObjectMaterial;
+        case T::RemoveBuilding: return SampEventKindRemoveBuilding;
         default: return SampEventKindOther;
     }
 }
@@ -82,6 +90,8 @@ static SampEventKind kindOf(SampEvent::Type t) {
 @implementation SampScoreRow
 @end
 @implementation SampTextDraw
+@end
+@implementation SampObjMaterial
 @end
 @implementation SampEventObj
 @end
@@ -163,6 +173,31 @@ static SampEventKind kindOf(SampEvent::Type t) {
         o.vx = ev.vel.x;
         o.vy = ev.vel.y;
         o.vz = ev.vel.z;
+        o.rx = ev.rot.x;
+        o.ry = ev.rot.y;
+        o.rz = ev.rot.z;
+        o.ex = ev.extra.x;
+        o.ey = ev.extra.y;
+        o.ez = ev.extra.z;
+        if (!ev.mats.empty()) {
+            NSMutableArray *mats = [NSMutableArray arrayWithCapacity:ev.mats.size()];
+            for (const auto &m : ev.mats) {
+                SampObjMaterial *om = [SampObjMaterial new];
+                om.type = m.type;
+                om.index = m.index;
+                om.model = m.model;
+                om.txd = NS(m.txd);
+                om.texture = NS(m.texture);
+                om.color = m.color;
+                om.text = NS(m.text);
+                om.fontColor = m.fontColor;
+                om.backColor = m.backColor;
+                [mats addObject:om];
+            }
+            o.mats = mats;
+        } else {
+            o.mats = @[];
+        }
         o.title = NS(ev.title);
         o.text = NS(ev.text);
         o.button1 = NS(ev.button1);

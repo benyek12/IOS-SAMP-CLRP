@@ -35,6 +35,10 @@ final class WorldRenderer {
     private(set) lazy var peds = PedSystem(renderer: self, parent: root)
     /// Kendaraan dari server (dan yang sedang disetir sendiri).
     private(set) lazy var vehicles = VehicleSystem(renderer: self, parent: root)
+    /// Objek dari server (CreateObject / MoveObject).
+    private(set) lazy var objects = ObjectSystem(renderer: self, parent: root)
+    /// Gedung bawaan yang dihapus server.
+    private var removals: [WorldRemoval] = []
     /// Kamera ikut di belakang kendaraan kalau tidak digeser pemain beberapa saat.
     var lastManualCamera: CFTimeInterval = 0
     private var pedOthers = Set<Int>()
@@ -132,6 +136,18 @@ final class WorldRenderer {
     /// Gerak semua kendaraan, dipanggil tiap frame sebelum karakter.
     func animateVehicles(dt: Float) {
         vehicles.update(dt: dt, center: target, area: area)
+        objects.update(dt: dt, center: target)
+    }
+
+    /// RemoveBuildingForPlayer: gedung yang cocok tidak digambar dan tidak bertabrakan lagi.
+    func setRemovals(_ list: [WorldRemoval]) {
+        guard list.count != removals.count else { return }
+        removals = list
+        for (_, n) in loadedCells { n.removeFromParentNode() }
+        for (_, n) in lodNodes { n.removeFromParentNode() }
+        loadedCells.removeAll(); lodNodes.removeAll()
+        lastCenter = SIMD2(1e9, 1e9)
+        collision.setRemovals(list)
     }
 
     /// Kamera pelan-pelan pindah ke belakang kendaraan saat melaju.
@@ -257,6 +273,7 @@ final class WorldRenderer {
 
     private func buildCell(_ key: Int64, area: Int32) {
         buildingCells.insert(key)
+        let rem = removals
         queue.async { [weak self] in
             guard let self else { return }
             let idx = self.world.index
@@ -264,7 +281,7 @@ final class WorldRenderer {
             for i in idx.cells[key] ?? [] {
                 let inst = idx.instances[Int(i)]
                 guard self.visibleArea(inst.area, area), let m = idx.models[inst.model], !m.isLOD,
-                      let tpl = self.template(inst.model) else { continue }
+                      !WorldRemoval.hides(rem, inst), let tpl = self.template(inst.model) else { continue }
                 let n = tpl.clone()
                 n.simdPosition = inst.pos
                 n.simdOrientation = inst.rot
@@ -273,7 +290,7 @@ final class WorldRenderer {
             let flat = group.childNodes.isEmpty ? group : group.flattenedClone()
             DispatchQueue.main.async {
                 self.buildingCells.remove(key)
-                guard area == self.lastArea, self.loadedCells[key] == nil else { return }
+                guard area == self.lastArea, self.loadedCells[key] == nil, rem.count == self.removals.count else { return }
                 if self.dist(key, SIMD2(self.target.x, self.target.y)) > self.hdRadius + self.world.index.cellSize * 1.6 { return }
                 self.root.addChildNode(flat)
                 self.loadedCells[key] = flat
@@ -287,11 +304,12 @@ final class WorldRenderer {
     private func buildLod(_ i: Int32) {
         buildingLods.insert(i)
         let area = lastArea
+        let rem = removals
         queue.async { [weak self] in
             guard let self else { return }
             let inst = self.world.index.instances[Int(i)]
             var node: SCNNode?
-            if let tpl = self.template(inst.model) {
+            if !WorldRemoval.hides(rem, inst), let tpl = self.template(inst.model) {
                 let n = tpl.clone()
                 n.simdPosition = inst.pos
                 n.simdOrientation = inst.rot
@@ -314,6 +332,22 @@ final class WorldRenderer {
     }
 
     // MARK: model & tekstur (antrean build)
+
+    /// Model dari daftar IDE (dipanggil di antrean build).
+    func modelTemplate(_ id: Int32) -> SCNNode? { template(id) }
+
+    /// Material dengan tekstur pengganti (SetObjectMaterial). Dipanggil di antrean build.
+    func replacementMaterial(texture name: String, txd: String, tint: UInt32) -> SCNMaterial? {
+        guard self.texture(name, txd: txd) != nil else { return nil }
+        let mat = material(ModelMesh.Material(texture: name, color: SIMD4(255, 255, 255, 255)), txd: txd, prelit: false)
+        if tint != 0 {
+            let a = CGFloat((tint >> 24) & 255) / 255
+            mat.multiply.contents = UIColor(red: CGFloat((tint >> 16) & 255) / 255, green: CGFloat((tint >> 8) & 255) / 255,
+                                            blue: CGFloat(tint & 255) / 255, alpha: 1)
+            if a < 0.99 && a > 0 { mat.transparency = a }
+        }
+        return mat
+    }
 
     private func template(_ id: Int32) -> SCNNode? {
         if let c = modelCache[id] { return c }

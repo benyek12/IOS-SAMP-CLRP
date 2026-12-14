@@ -81,6 +81,7 @@ final class SampSession: ObservableObject {
         map.reset()
         PedLive.shared.reset()
         VehicleLive.shared.reset()
+        ObjectLive.shared.reset()
         health = 100; armour = 0; money = 0; wanted = 0
         phase = .connecting
         addChat("{00E5FF}Menyambung ke \(server.title) (\(server.key))...")
@@ -216,6 +217,8 @@ final class SampSession: ObservableObject {
         case .joined, .vehicleIn, .vehicleOut, .vehiclePos, .vehicleAngle, .vehicleHealth, .vehicleParams,
              .putInVehicle, .removeFromVehicle, .remoteSync, .playerOut:
             VehicleLive.shared.handle(e)
+        case .objectCreate, .objectDestroy, .objectPos, .objectRot, .objectMove, .objectStop, .objectMaterial, .removeBuilding:
+            ObjectLive.shared.handle(e)
         default: break
         }
         switch e.kind {

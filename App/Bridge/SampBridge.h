@@ -51,7 +51,28 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
     SampEventKindVehicleAngle,
     SampEventKindVehicleHealth,
     SampEventKindVehicleParams,
+    // ---- objek server ----
+    SampEventKindObjectCreate,
+    SampEventKindObjectDestroy,
+    SampEventKindObjectPos,
+    SampEventKindObjectRot,
+    SampEventKindObjectMove,
+    SampEventKindObjectStop,
+    SampEventKindObjectMaterial,
+    SampEventKindRemoveBuilding,
 };
+
+/// Material objek (SetObjectMaterial): ganti tekstur bagian ke-index dengan tekstur dari txd lain.
+@interface SampObjMaterial : NSObject
+@property (nonatomic) NSInteger type;   // 1 tekstur, 2 teks
+@property (nonatomic) NSInteger index;
+@property (nonatomic) NSInteger model;
+@property (nonatomic, copy) NSString *txd;
+@property (nonatomic, copy) NSString *texture;
+@property (nonatomic) uint32_t color;   // ARGB, 0 = asli
+@property (nonatomic, copy) NSString *text;
+@property (nonatomic) uint32_t fontColor, backColor;  // ARGB
+@end
 
 @interface SampScoreRow : NSObject
 @property (nonatomic) NSInteger playerId;
@@ -94,6 +115,11 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
 @property (nonatomic) float qw, qx, qy, qz;
 @property (nonatomic) BOOL haveQuat;
 @property (nonatomic) float vx, vy, vz;
+/// Objek: rotasi Euler SA-MP (derajat)
+@property (nonatomic) float rx, ry, rz;
+/// ObjectCreate yang ditempel: rotasi tempel (derajat)
+@property (nonatomic) float ex, ey, ez;
+@property (nonatomic, copy) NSArray<SampObjMaterial *> *mats;
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic, copy) NSString *button1;

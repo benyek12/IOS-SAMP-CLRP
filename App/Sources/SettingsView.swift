@@ -198,6 +198,25 @@ struct World3DSection: View {
     @ObservedObject private var store = WorldStore.shared
     @State private var confirmDelete = false
 
+    /// Interior GTA dan objek SA-MP untuk pemain yang mengunduh kota di versi lama.
+    @ViewBuilder private var extraRows: some View {
+        switch store.extra {
+        case .missing(let dl, let disk):
+            Text("Interior dan objek SA-MP (dipakai mapping server) belum ada. Perlu unduh \(WorldStore.mb(dl)), butuh ruang \(WorldStore.mb(disk)).")
+                .font(.system(size: 13)).foregroundColor(Neon.textDim)
+            NeonOutlineButton(title: "UNDUH INTERIOR & OBJEK", systemImage: "arrow.down.circle.fill") { store.downloadExtra() }
+        case .downloading(let v, let label):
+            ProgressView(value: v).tint(Neon.magenta)
+            Text(label).font(.system(size: 12)).foregroundColor(Neon.textDim)
+            NeonOutlineButton(title: "BATAL", systemImage: "xmark") { store.cancelExtra() }
+        case .failed(let msg):
+            Text(msg).font(.system(size: 13)).foregroundColor(Neon.red)
+            NeonOutlineButton(title: "COBA LAGI", systemImage: "arrow.clockwise") { store.downloadExtra() }
+        default:
+            EmptyView()
+        }
+    }
+
     var body: some View {
         NeonSection(icon: "building.2.fill", title: "Dunia 3D", subtitle: "Kota San Andreas di belakang layar game") {
             NeonToggleRow(title: "Tampilkan kota 3D", subtitle: "Jalan pakai joystick kiri. Geser layar untuk memutar kamera, cubit untuk zoom", isOn: $settings.world3D)
@@ -217,6 +236,7 @@ struct World3DSection: View {
                 Text("Membuka data kota…").font(.system(size: 12)).foregroundColor(Neon.textDim)
             case .ready:
                 Text("Kota siap. Tampil otomatis setelah kamu spawn di server.").font(.system(size: 13)).foregroundColor(Neon.green)
+                extraRows
                 NeonOutlineButton(title: "HAPUS FILE KOTA", systemImage: "trash") { confirmDelete = true }
             case .failed(let msg):
                 Text(msg).font(.system(size: 13)).foregroundColor(Neon.red)
