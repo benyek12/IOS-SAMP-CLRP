@@ -17,7 +17,8 @@ struct GameView: View {
             VStack(spacing: 8) {
                 topBar
                 HStack(alignment: .top) {
-                    ChatBox(lines: settings.chatLines, fontSize: settings.chatFontSize, timestamps: settings.showTimestamps)
+                    ChatBox(lines: settings.chatLines, fontSize: settings.chatFontSize, timestamps: settings.showTimestamps,
+                            highlight: settings.chatHighlight ? settings.nickname : "")
                     Spacer(minLength: 8)
                     HudPanel().scaleEffect(settings.hudScale, anchor: .topTrailing)
                 }
@@ -175,6 +176,7 @@ struct ChatBox: View {
     var lines: Int
     var fontSize: Double
     var timestamps: Bool
+    var highlight: String = ""
     private static let fmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f }()
 
     var body: some View {
@@ -190,6 +192,8 @@ struct ChatBox: View {
                         }
                         .font(.system(size: fontSize, weight: .semibold))
                         .shadow(color: .black, radius: 1, x: 1, y: 1)
+                        .padding(.horizontal, mine(l) ? 4 : 0)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(mine(l) ? Neon.magenta.opacity(0.28) : .clear))
                         .id(l.id)
                     }
                 }
@@ -199,6 +203,10 @@ struct ChatBox: View {
                 if let last = session.chat.last { proxy.scrollTo(last.id, anchor: .bottom) }
             }
         }
+    }
+
+    private func mine(_ l: ChatLine) -> Bool {
+        highlight.count >= 3 && l.plain.range(of: highlight, options: .caseInsensitive) != nil
     }
 }
 

@@ -4,6 +4,7 @@ import UIKit
 struct ChatLine: Identifiable {
     let id = UUID()
     let text: AttributedString
+    var plain: String = ""
     let time: Date
 }
 
@@ -95,7 +96,7 @@ final class SampSession: ObservableObject {
     func addChat(_ raw: String, color: UInt32? = nil) {
         var text = raw
         if let c = color { text = String(format: "{%06X}", (c >> 8) & 0xFFFFFF) + raw }
-        chat.append(ChatLine(text: SampText.colored(text), time: Date()))
+        chat.append(ChatLine(text: SampText.colored(text), plain: SampText.stripColors(text), time: Date()))
         if chat.count > maxChat { chat.removeFirst(chat.count - maxChat) }
     }
 
