@@ -7,6 +7,7 @@ struct GameView: View {
     var close: () -> Void
     @State private var input = ""
     @State private var showScores = false
+    @State private var showMap = false
     @FocusState private var inputFocused: Bool
 
     var body: some View {
@@ -23,6 +24,13 @@ struct GameView: View {
                     HudPanel().scaleEffect(settings.hudScale, anchor: .topTrailing)
                 }
                 Spacer()
+                if settings.showRadar && session.phase == .spawned && !session.classSelect {
+                    HStack {
+                        RadarView(live: session.map, diameter: 118 * settings.hudScale)
+                            .onTapGesture { showMap = true }
+                        Spacer()
+                    }
+                }
                 if session.classSelect { classBar }
                 if session.tdSelectColor != nil {
                     NeonOutlineButton(title: "TUTUP PILIHAN", systemImage: "xmark") { session.cancelTextDrawSelect() }
@@ -34,12 +42,15 @@ struct GameView: View {
             .padding(.vertical, 8)
 
             if let d = session.dialog { DialogOverlay(dialog: d).transition(.opacity) }
-            if session.paused { PauseMenu(showScores: $showScores, exit: exit).transition(.opacity) }
+            if session.paused { PauseMenu(showScores: $showScores, showMap: $showMap, exit: exit).transition(.opacity) }
             if case .disconnected(let reason) = session.phase, !session.paused { disconnectedOverlay(reason) }
         }
         .animation(.easeInOut(duration: 0.18), value: session.dialog)
         .animation(.easeInOut(duration: 0.18), value: session.paused)
-        .sheet(isPresented: $showScores) { ScoreboardSheet() }
+        .sheet(isPresented: $showScores) { ScoreboardSheet().environmentObject(session) }
+        .fullScreenCover(isPresented: $showMap) {
+            FullMapView(live: session.map) { x, y in session.clickMap(x: x, y: y) }
+        }
         .statusBarHidden(true)
     }
 
@@ -274,7 +285,10 @@ struct GameTextLayer: View {
 /// Menu jeda bertema neon (sama dengan menu jeda client Android).
 struct PauseMenu: View {
     @EnvironmentObject var session: SampSession
+    @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var updates: UpdateChecker
     @Binding var showScores: Bool
+    @Binding var showMap: Bool
     var exit: () -> Void
     @State private var showSettings = false
     @State private var showLogs = false
@@ -286,6 +300,7 @@ struct PauseMenu: View {
                 Image("CityLightsLogo").resizable().scaledToFit().frame(width: 110).neonGlow(radius: 14)
                 Text("MENU JEDA").font(BenyekFont.condensedItalic(26)).foregroundColor(Neon.text)
                 NeonButton(title: "LANJUT", systemImage: "play.fill") { session.paused = false }
+                NeonOutlineButton(title: "PETA", systemImage: "map.fill") { showMap = true }
                 NeonOutlineButton(title: "PEMAIN", systemImage: "list.number") { session.refreshScores(); showScores = true }
                 NeonOutlineButton(title: "PENGATURAN", systemImage: "gearshape.fill") { showSettings = true }
                 NeonOutlineButton(title: "LOG KONEKSI", systemImage: "doc.text.magnifyingglass") { showLogs = true }
@@ -298,8 +313,11 @@ struct PauseMenu: View {
             .overlay(RoundedRectangle(cornerRadius: 26).stroke(Neon.edge, lineWidth: 1.5))
             .neonGlow(radius: 26)
         }
-        .sheet(isPresented: $showSettings) { NavigationView { SettingsView().navigationBarHidden(true) } }
-        .sheet(isPresented: $showLogs) { LogSheet() }
+        .sheet(isPresented: $showSettings) {
+            NavigationView { SettingsView().navigationBarHidden(true) }
+                .environmentObject(settings).environmentObject(updates).environmentObject(session)
+        }
+        .sheet(isPresented: $showLogs) { LogSheet().environmentObject(session) }
     }
 }
 

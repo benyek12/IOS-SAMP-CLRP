@@ -55,6 +55,22 @@ static SampEventKind kindOf(SampEvent::Type t) {
         case T::SetTime: return SampEventKindSetTime;
         case T::Wanted: return SampEventKindWanted;
         case T::PlayerInfo: return SampEventKindPlayerInfo;
+        case T::SetInterior: return SampEventKindSetInterior;
+        case T::Checkpoint: return SampEventKindCheckpoint;
+        case T::RaceCheckpoint: return SampEventKindRaceCheckpoint;
+        case T::MapIcon: return SampEventKindMapIcon;
+        case T::MapIconRemove: return SampEventKindMapIconRemove;
+        case T::GangZone: return SampEventKindGangZone;
+        case T::PlayerIn: return SampEventKindPlayerIn;
+        case T::PlayerOut: return SampEventKindPlayerOut;
+        case T::RemoteSync: return SampEventKindRemoteSync;
+        case T::VehicleIn: return SampEventKindVehicleIn;
+        case T::VehicleOut: return SampEventKindVehicleOut;
+        case T::VehiclePos: return SampEventKindVehiclePos;
+        case T::PutInVehicle: return SampEventKindPutInVehicle;
+        case T::RemoveFromVehicle: return SampEventKindRemoveFromVehicle;
+        case T::Markers: return SampEventKindMarkers;
+        case T::SetFacing: return SampEventKindSetFacing;
         default: return SampEventKindOther;
     }
 }
@@ -132,6 +148,9 @@ static SampEventKind kindOf(SampEvent::Type t) {
         o.x = ev.pos.x;
         o.y = ev.pos.y;
         o.z = ev.pos.z;
+        o.tx = ev.target.x;
+        o.ty = ev.target.y;
+        o.tz = ev.target.z;
         o.title = NS(ev.title);
         o.text = NS(ev.text);
         o.button1 = NS(ev.button1);
@@ -191,6 +210,10 @@ static SampEventKind kindOf(SampEvent::Type t) {
 
 - (void)sendChat:(NSString *)text {
     if (_client && text.length > 0) _client->sendChat(CP(text));
+}
+
+- (void)clickMapX:(float)x y:(float)y z:(float)z {
+    if (_client) _client->clickMap(benyek::net::Vec3{x, y, z});
 }
 
 - (void)requestClass:(NSInteger)classId {

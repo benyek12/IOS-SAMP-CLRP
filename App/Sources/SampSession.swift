@@ -57,6 +57,7 @@ final class SampSession: ObservableObject {
     @Published var dlModels = 0
 
     let bridge = SampBridge()
+    let map = MapLive()
     private var timer: Timer?
     private var tick = 0
     private var pos = (x: Float(0), y: Float(0), z: Float(0), angle: Float(0))
@@ -75,6 +76,7 @@ final class SampSession: ObservableObject {
         self.server = server
         chat.removeAll(); textDraws.removeAll(); gameTexts.removeAll(); scores.removeAll()
         dialog = nil; tdSelectColor = nil; classSelect = false; hasPos = false
+        map.reset()
         health = 100; armour = 0; money = 0; wanted = 0
         phase = .connecting
         addChat("{00E5FF}Menyambung ke \(server.title) (\(server.key))...")
@@ -136,6 +138,13 @@ final class SampSession: ObservableObject {
 
     func refreshScores() { bridge.requestScores() }
 
+    /// Tanda peta (OnPlayerClickMap). Tinggi tanah tidak diketahui tanpa dunia 3D, jadi z = 0
+    /// (server biasanya memakai SetPlayerPosFindZ untuk teleport admin).
+    func clickMap(x: Float, y: Float) {
+        guard phase == .spawned else { return }
+        bridge.clickMapX(x, y: y, z: 0)
+    }
+
     // MARK: polling
 
     private func poll() {
@@ -146,6 +155,7 @@ final class SampSession: ObservableObject {
             if logs.count > 300 { logs.removeFirst(logs.count - 300) }
         }
         tick += 1
+        if tick % 6 == 0 { map.flushPlayers() }
         if tick % 20 == 0 {
             let now = Date()
             gameTexts = gameTexts.filter { $0.value.until > now }
@@ -168,6 +178,7 @@ final class SampSession: ObservableObject {
             classSelect = true
         case .spawnInfo:
             pos = (e.x, e.y, e.z, e.angle); hasPos = true
+            map.setMe(x: e.x, y: e.y, z: e.z, angle: e.angle)
         case .spawn:
             classSelect = false
             bridge.notifySpawned()
@@ -175,6 +186,13 @@ final class SampSession: ObservableObject {
             if hasPos { bridge.updateFootX(pos.x, y: pos.y, z: pos.z, angle: pos.angle, health: health, armour: armour) }
         case .setPos:
             pos = (e.x, e.y, e.z, pos.angle); hasPos = true
+            map.setMe(x: e.x, y: e.y, z: e.z, angle: pos.angle)
+        case .setFacing:
+            pos.angle = e.angle
+            if hasPos { map.setMe(x: pos.x, y: pos.y, z: pos.z, angle: e.angle) }
+        case .setInterior, .checkpoint, .raceCheckpoint, .mapIcon, .mapIconRemove, .gangZone,
+             .playerIn, .playerOut, .remoteSync, .markers, .playerInfo:
+            map.handle(e)
         case .setHealth: health = Int(e.value.rounded())
         case .setArmour: armour = Int(e.value.rounded())
         case .money:

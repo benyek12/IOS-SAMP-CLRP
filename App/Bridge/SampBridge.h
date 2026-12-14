@@ -29,6 +29,23 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
     SampEventKindSetTime,
     SampEventKindWanted,
     SampEventKindPlayerInfo,
+    // ---- peta 2D ----
+    SampEventKindSetInterior,
+    SampEventKindCheckpoint,
+    SampEventKindRaceCheckpoint,
+    SampEventKindMapIcon,
+    SampEventKindMapIconRemove,
+    SampEventKindGangZone,
+    SampEventKindPlayerIn,
+    SampEventKindPlayerOut,
+    SampEventKindRemoteSync,
+    SampEventKindVehicleIn,
+    SampEventKindVehicleOut,
+    SampEventKindVehiclePos,
+    SampEventKindPutInVehicle,
+    SampEventKindRemoveFromVehicle,
+    SampEventKindMarkers,
+    SampEventKindSetFacing,
 };
 
 @interface SampScoreRow : NSObject
@@ -66,6 +83,8 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
 @property (nonatomic) float value;
 @property (nonatomic) float angle;
 @property (nonatomic) float x, y, z;
+/// target (RaceCheckpoint berikutnya, GangZone maks)
+@property (nonatomic) float tx, ty, tz;
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic, copy) NSString *button1;
@@ -113,6 +132,8 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
 - (void)clickTextDraw:(NSInteger)tdId;
 - (void)pressKeys:(NSInteger)keys extra:(NSInteger)extra;
 /// Posisi diam pemain (tanpa engine 3D: pemain berdiri di titik spawn / SetPlayerPos terakhir).
+/// Tanda peta (OnPlayerClickMap).
+- (void)clickMapX:(float)x y:(float)y z:(float)z;
 - (void)updateFootX:(float)x y:(float)y z:(float)z angle:(float)angle health:(NSInteger)health armour:(NSInteger)armour;
 
 + (SampServerInfo *)queryHost:(NSString *)host port:(NSInteger)port timeoutMs:(NSInteger)timeoutMs;

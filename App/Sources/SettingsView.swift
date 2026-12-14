@@ -38,6 +38,7 @@ struct SettingsView: View {
                     slider("Transparansi tombol", value: $settings.buttonOpacity, range: 0.3...1, format: "%.0f%%", scale: 100)
                     slider("Ukuran HUD", value: $settings.hudScale, range: 0.7...1.5, format: "%.0f%%", scale: 100)
                     NeonToggleRow(title: "Getar", subtitle: "Getar halus saat tombol ditekan", isOn: $settings.haptics)
+                    NeonToggleRow(title: "Radar", subtitle: "Peta kecil di kiri bawah, ketuk untuk peta penuh", isOn: $settings.showRadar)
                 }
 
                 NeonSection(icon: "wifi", title: "Koneksi", subtitle: "Cara masuk server") {

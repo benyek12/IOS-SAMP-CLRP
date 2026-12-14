@@ -30,8 +30,11 @@ struct RootView: View {
             }
             if splash { SplashView().transition(.opacity) }
         }
-        .fullScreenCover(isPresented: $showGame) { GameView(close: { showGame = false }) }
-        .sheet(isPresented: $askNick) { NicknameSheet(onDone: { askNick = false; play() }) }
+        .fullScreenCover(isPresented: $showGame) {
+            GameView(close: { showGame = false })
+                .environmentObject(settings).environmentObject(session).environmentObject(updates)
+        }
+        .sheet(isPresented: $askNick) { NicknameSheet(onDone: { askNick = false; play() }).environmentObject(settings) }
         .task {
             await updates.check()
             try? await Task.sleep(nanoseconds: 1_400_000_000)
@@ -42,6 +45,7 @@ struct RootView: View {
     private func play() {
         guard settings.nicknameValid else { askNick = true; return }
         let s = settings.selectedServer
+        MapAssets.shared.load()
         session.connect(server: s, nickname: settings.nickname, pcIdentity: settings.pcIdentity)
         session.maxChat = max(50, settings.chatLines * 10)
         showGame = true
