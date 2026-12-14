@@ -1,0 +1,220 @@
+import SwiftUI
+import UIKit
+
+struct ChatLine: Identifiable {
+    let id = UUID()
+    let text: AttributedString
+    let time: Date
+}
+
+struct DialogState: Identifiable, Equatable {
+    var id: Int
+    var style: Int
+    var title: String
+    var body: String
+    var button1: String
+    var button2: String
+}
+
+struct GameTextState: Equatable {
+    var text: String
+    var style: Int
+    var until: Date
+}
+
+struct ScoreRow: Identifiable {
+    var id: Int
+    var name: String
+    var color: UInt32
+    var score: Int
+    var ping: Int
+}
+
+/// Sesi bermain: memanggil SampBridge, menampung chat, dialog, textdraw, dan status pemain.
+@MainActor
+final class SampSession: ObservableObject {
+    enum Phase: Equatable { case idle, connecting, joined, spawned, disconnected(String) }
+
+    @Published var phase: Phase = .idle
+    @Published var server: ServerEntry = .cityLights
+    @Published var chat: [ChatLine] = []
+    @Published var dialog: DialogState?
+    @Published var textDraws: [Int: SampTextDraw] = [:]
+    @Published var tdSelectColor: UInt32? = nil
+    @Published var gameTexts: [Int: GameTextState] = [:]
+    @Published var classSelect = false
+    @Published var classIndex = 0
+    @Published var scores: [ScoreRow] = []
+    @Published var health: Int = 100
+    @Published var armour: Int = 0
+    @Published var money: Int = 0
+    @Published var wanted: Int = 0
+    @Published var hour: Int = 12
+    @Published var minute: Int = 0
+    @Published var paused = false
+    @Published var logs: [String] = []
+    @Published var dlModels = 0
+
+    let bridge = SampBridge()
+    private var timer: Timer?
+    private var tick = 0
+    private var pos = (x: Float(0), y: Float(0), z: Float(0), angle: Float(0))
+    private var hasPos = false
+    var maxChat = 100
+
+    var active: Bool {
+        switch phase {
+        case .connecting, .joined, .spawned: return true
+        default: return false
+        }
+    }
+
+    func connect(server: ServerEntry, nickname: String, password: String = "", pcIdentity: Bool) {
+        disconnect(silent: true)
+        self.server = server
+        chat.removeAll(); textDraws.removeAll(); gameTexts.removeAll(); scores.removeAll()
+        dialog = nil; tdSelectColor = nil; classSelect = false; hasPos = false
+        health = 100; armour = 0; money = 0; wanted = 0
+        phase = .connecting
+        addChat("{00E5FF}Menyambung ke \(server.title) (\(server.key))...")
+        bridge.start(withHost: server.host, port: server.port, nickname: nickname, password: password, pcIdentity: pcIdentity)
+        timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.poll() }
+        }
+        UIApplication.shared.isIdleTimerDisabled = true
+    }
+
+    func disconnect(silent: Bool = false) {
+        timer?.invalidate(); timer = nil
+        if bridge.running { bridge.stop() }
+        if !silent { phase = .idle }
+        paused = false
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    func addChat(_ raw: String, color: UInt32? = nil) {
+        var text = raw
+        if let c = color { text = String(format: "{%06X}", (c >> 8) & 0xFFFFFF) + raw }
+        chat.append(ChatLine(text: SampText.colored(text), time: Date()))
+        if chat.count > maxChat { chat.removeFirst(chat.count - maxChat) }
+    }
+
+    // MARK: aksi pemain
+
+    func send(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty else { return }
+        bridge.sendChat(t)
+    }
+
+    func respondDialog(button1: Bool, listItem: Int = -1, text: String = "") {
+        guard let d = dialog else { return }
+        bridge.dialogResponse(d.id, button1: button1, listItem: listItem, text: text)
+        dialog = nil
+    }
+
+    func clickTextDraw(_ id: Int) { bridge.clickTextDraw(id) }
+
+    func cancelTextDrawSelect() {
+        bridge.clickTextDraw(65535)
+        tdSelectColor = nil
+    }
+
+    func nextClass(_ delta: Int) {
+        let count = max(1, bridge.classCount)
+        classIndex = (classIndex + delta + count) % count
+        bridge.requestClass(classIndex)
+    }
+
+    func spawn() { bridge.requestSpawn() }
+
+    func press(keys: Int, extra: Int = 0) {
+        bridge.pressKeys(keys, extra: extra)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.bridge.pressKeys(0, extra: 0) }
+    }
+
+    func refreshScores() { bridge.requestScores() }
+
+    // MARK: polling
+
+    private func poll() {
+        for e in bridge.pollEvents() { handle(e) }
+        let newLogs = bridge.pollLogs()
+        if !newLogs.isEmpty {
+            logs.append(contentsOf: newLogs)
+            if logs.count > 300 { logs.removeFirst(logs.count - 300) }
+        }
+        tick += 1
+        if tick % 20 == 0 {
+            let now = Date()
+            gameTexts = gameTexts.filter { $0.value.until > now }
+            if phase == .spawned, hasPos {
+                bridge.updateFootX(pos.x, y: pos.y, z: pos.z, angle: pos.angle, health: health, armour: armour)
+            }
+        }
+    }
+
+    private func handle(_ e: SampEventObj) {
+        switch e.kind {
+        case .status:
+            if !e.text.isEmpty { addChat("{A9B3D6}" + e.text) }
+        case .joined:
+            phase = .joined
+            addChat("{39E58C}Tersambung ke \(e.text.isEmpty ? server.title : e.text).")
+        case .classInfo:
+            classSelect = true
+        case .forceClass:
+            classSelect = true
+        case .spawnInfo:
+            pos = (e.x, e.y, e.z, e.angle); hasPos = true
+        case .spawn:
+            classSelect = false
+            bridge.notifySpawned()
+            phase = .spawned
+            if hasPos { bridge.updateFootX(pos.x, y: pos.y, z: pos.z, angle: pos.angle, health: health, armour: armour) }
+        case .setPos:
+            pos = (e.x, e.y, e.z, pos.angle); hasPos = true
+        case .setHealth: health = Int(e.value.rounded())
+        case .setArmour: armour = Int(e.value.rounded())
+        case .money:
+            // a = jumlah yang ditambahkan, b = 1 kalau uang direset dulu
+            if e.b == 1 { money = 0 }
+            money += e.a
+        case .wanted: wanted = e.a
+        case .setTime: hour = e.a; minute = e.b
+        case .dialog:
+            if e.style < 0 || e.eventId < 0 { dialog = nil; break }
+            dialog = DialogState(id: e.eventId, style: e.style, title: e.title, body: e.text, button1: e.button1, button2: e.button2)
+        case .dialogHide:
+            dialog = nil
+        case .chat:
+            addChat(e.text, color: e.color == 0 ? nil : e.color)
+        case .gameText:
+            let ms = max(800, e.a)
+            gameTexts[e.b] = GameTextState(text: e.text, style: e.b, until: Date().addingTimeInterval(Double(ms) / 1000))
+        case .scores:
+            scores = e.rows.map { ScoreRow(id: $0.playerId, name: $0.name, color: $0.color, score: $0.score, ping: $0.ping) }
+        case .textDrawShow:
+            if let td = e.textDraw { textDraws[td.tdId] = td }
+        case .textDrawHide:
+            textDraws.removeValue(forKey: e.a)
+        case .textDrawText:
+            if let td = textDraws[e.a] {
+                td.text = e.text
+                textDraws[e.a] = td
+            }
+        case .textDrawSelect:
+            tdSelectColor = e.a != 0 ? e.color : nil
+        case .dlInfo:
+            dlModels = e.a
+        case .disconnected:
+            let reason = e.text.isEmpty ? "Koneksi terputus." : e.text
+            addChat("{FF4D6D}" + reason)
+            timer?.invalidate(); timer = nil
+            phase = .disconnected(reason)
+            UIApplication.shared.isIdleTimerDisabled = false
+        default:
+            break
+        }
+    }
+}
