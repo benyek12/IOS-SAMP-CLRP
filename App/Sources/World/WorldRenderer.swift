@@ -33,6 +33,10 @@ final class WorldRenderer {
     private var others: [Int: SCNNode] = [:]
     /// Karakter ber-skin (pemain sendiri dan pemain lain).
     private(set) lazy var peds = PedSystem(renderer: self, parent: root)
+    /// Kendaraan dari server (dan yang sedang disetir sendiri).
+    private(set) lazy var vehicles = VehicleSystem(renderer: self, parent: root)
+    /// Kamera ikut di belakang kendaraan kalau tidak digeser pemain beberapa saat.
+    var lastManualCamera: CFTimeInterval = 0
     private var pedOthers = Set<Int>()
     private var playerSpeed: Float = 0
     private var playerAir = false
@@ -116,13 +120,29 @@ final class WorldRenderer {
     }
 
     /// Dipanggil tiap frame tampilan: gerak tubuh pemain sendiri dan pemain lain.
-    func animatePeds(dt: Float, speed: Float, airborne: Bool) {
+    func animatePeds(dt: Float, speed: Float, airborne: Bool, seated: (pos: SIMD3<Float>, rot: simd_quatf, anim: String)? = nil) {
         playerSpeed = speed
         playerAir = airborne
-        let shown = peds.updateMe(pos: target, angle: playerAngle, speed: speed, airborne: airborne, dt: dt)
+        let shown = peds.updateMe(pos: target, angle: playerAngle, speed: speed, airborne: airborne, dt: dt, seated: seated)
         player.isHidden = shown
         pedOthers = peds.updateOthers(dt: dt, center: target)
         for id in pedOthers { if let n = others[id] { n.removeFromParentNode(); others[id] = nil } }
+    }
+
+    /// Gerak semua kendaraan, dipanggil tiap frame sebelum karakter.
+    func animateVehicles(dt: Float) {
+        vehicles.update(dt: dt, center: target, area: area)
+    }
+
+    /// Kamera pelan-pelan pindah ke belakang kendaraan saat melaju.
+    func followHeading(_ heading: Float, speed: Float, dt: Float) {
+        guard speed > 2, CACurrentMediaTime() - lastManualCamera > 1.5 else { return }
+        let want = heading - .pi / 2   // kamera di belakang: arah (cos yaw, sin yaw) = -maju
+        var d = (want - yaw).truncatingRemainder(dividingBy: 2 * .pi)
+        if d > .pi { d -= 2 * .pi }
+        if d < -.pi { d += 2 * .pi }
+        yaw += d * min(1, dt * 2.2)
+        updateCamera()
     }
 
     func setOthers(_ list: [Int: (x: Float, y: Float, color: UInt32)]) {

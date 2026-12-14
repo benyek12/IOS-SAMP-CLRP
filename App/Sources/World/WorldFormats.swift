@@ -310,7 +310,10 @@ enum DFFReader {
     private static let rwVersion: UInt32 = 0x1803FFFF
 
     /// Hasil: satu ModelMesh per atomik yang tampil, sudah dikalikan matriks frame-nya (koordinat model GTA).
-    static func read(_ data: Data) -> [ModelMesh] {
+    static func read(_ data: Data) -> [ModelMesh] { readNamed(data).meshes.map { $0.mesh } }
+
+    /// Sama dengan `read`, ditambah nama frame tiap atomik dan posisi (koordinat model) semua frame bernama.
+    static func readNamed(_ data: Data) -> (meshes: [(name: String, mesh: ModelMesh)], frames: [String: SIMD3<Float>]) {
         let r = ByteReader(d: data)
         let end = data.count
         var frames: [(rot: simd_float3x3, pos: SIMD3<Float>, parent: Int)] = []
@@ -428,7 +431,19 @@ enum DFFReader {
             }
         }
 
-        var out: [ModelMesh] = []
+        // posisi gabungan setiap frame (untuk dummy roda, kursi, dll.)
+        var framePos: [String: SIMD3<Float>] = [:]
+        for i in frames.indices where i < frameNames.count {
+            var pos = SIMD3<Float>(repeating: 0)
+            var f = i, hops = 0
+            while f >= 0 && f < frames.count && hops < 32 {
+                pos = frames[f].rot * pos + frames[f].pos
+                f = frames[f].parent
+                hops += 1
+            }
+            if framePos[frameNames[i]] == nil { framePos[frameNames[i]] = pos }
+        }
+        var out: [(name: String, mesh: ModelMesh)] = []
         for a in atoms {
             guard a.geo >= 0, a.geo < geos.count, a.frame >= 0, a.frame < frames.count else { continue }
             if a.frame < frameNames.count {
@@ -503,9 +518,9 @@ enum DFFReader {
                 }
                 if !idx.isEmpty { m.parts.append(.init(material: mesh.mat, indices: idx)) }
             }
-            if !m.parts.isEmpty { out.append(m) }
+            if !m.parts.isEmpty { out.append((a.frame < frameNames.count ? frameNames[a.frame] : "", m)) }
         }
-        return out
+        return (out, framePos)
     }
 
     private static func find(_ d: Data, from: Int, end: Int) -> Int? {

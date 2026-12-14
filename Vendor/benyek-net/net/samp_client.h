@@ -301,6 +301,9 @@ public:
     void updateCar(const CarState& s);          // pemain di kendaraan (posisi kendaraan terbaru)
     void enterVehicle(uint16_t vehicleId, bool passenger);  // naik (OnPlayerEnterVehicle)
     void exitVehicle(uint16_t vehicleId);       // turun (OnPlayerExitVehicle), kembali sync jalan kaki
+    // dimasukkan/dikeluarkan server (PutPlayerInVehicle/RemovePlayerFromVehicle): ganti sinkron tanpa RPC.
+    // seat < 0 = jalan kaki, 0 = sopir, 1..3 = penumpang
+    void setInVehicle(uint16_t vehicleId, int seat);
     // Tekan tombol SA-MP selama holdMs (dari tombol layar).
     // keys = bit KEY_* 16-bit (TAB=1, F=16, 2=512, ALT=1024);
     // extra = 1 Y, 2 N, 3 H (dikirim di 2 bit atas byte senjata).

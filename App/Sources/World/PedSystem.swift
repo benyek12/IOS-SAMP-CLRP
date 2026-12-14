@@ -11,6 +11,8 @@ final class PedLive {
         var skin: Int
         var inVehicle: Bool
         var stamp: CFTimeInterval
+        var vehicle = -1
+        var seat = 0
     }
     var myId = -1
     var mySkin = 0
@@ -36,6 +38,8 @@ final class PedLive {
             r.pos = SIMD3(e.x, e.y, e.z)
             if e.angle >= 0 { r.angle = e.angle }
             r.inVehicle = e.b == 1
+            r.vehicle = e.b == 1 ? e.eventId : -1
+            r.seat = e.style
             r.stamp = now
             remotes[e.a] = r
         default:
@@ -134,14 +138,15 @@ final class PedInstance {
     }
 
     /// Pilih animasi dari kecepatan (m/s) lalu majukan waktunya.
-    func animate(speed: Float, airborne: Bool, dt: Float, lib: AnimLibrary) {
+    func animate(speed: Float, airborne: Bool, dt: Float, lib: AnimLibrary, fixed: String? = nil) {
         let mv = template.moves
         var name: String
-        if speed < 0.3 { name = mv.idle }
+        if let fixed, lib.has(fixed) { name = fixed }
+        else if speed < 0.3 { name = mv.idle }
         else if speed < 3.0 { name = mv.walk }
         else if speed < 6.5 { name = mv.run }
         else { name = mv.sprint }
-        if airborne { name = "fall_fall" }
+        if airborne && fixed == nil { name = "fall_fall" }
         if !lib.has(name) {
             let base = PedMoveSet.forGroup("man")
             name = speed < 0.3 ? base.idle : speed < 3 ? base.walk : speed < 6.5 ? base.run : base.sprint
@@ -153,7 +158,7 @@ final class PedInstance {
         }
         guard let a = anim else { return }
         var rate: Float = 1
-        if a.speed > 0.2, speed > 0.2 { rate = min(1.7, max(0.6, speed / a.speed)) }
+        if fixed == nil, a.speed > 0.2, speed > 0.2 { rate = min(1.7, max(0.6, speed / a.speed)) }
         time = (time + dt * rate).truncatingRemainder(dividingBy: a.duration)
         if let p = prev {
             prevTime = (prevTime + dt).truncatingRemainder(dividingBy: p.duration)
@@ -214,7 +219,8 @@ final class PedSystem {
     var ready: Bool { res != nil }
 
     /// Pemain sendiri. `speed` dalam m/s.
-    func updateMe(pos: SIMD3<Float>, angle: Float, speed: Float, airborne: Bool, dt: Float) -> Bool {
+    func updateMe(pos: SIMD3<Float>, angle: Float, speed: Float, airborne: Bool, dt: Float,
+                  seated: (pos: SIMD3<Float>, rot: simd_quatf, anim: String)? = nil) -> Bool {
         let skin = PedLive.shared.mySkin
         if me.skin != skin || me.inst == nil {
             if let t = template(skin) {
@@ -227,6 +233,12 @@ final class PedSystem {
             }
         }
         guard let inst = me.inst, let res else { return false }
+        if let seated {
+            inst.node.simdPosition = seated.pos
+            inst.node.simdOrientation = seated.rot
+            inst.animate(speed: 0, airborne: false, dt: dt, lib: res.anims, fixed: seated.anim)
+            return true
+        }
         inst.node.simdPosition = pos
         inst.node.simdOrientation = simd_quatf(angle: angle * .pi / 180, axis: SIMD3(0, 0, 1))
         inst.animate(speed: speed, airborne: airborne, dt: dt, lib: res.anims)
@@ -239,10 +251,18 @@ final class PedSystem {
         var drawn = Set<Int>()
         guard let res else { return drawn }
         let live = PedLive.shared.remotes
-        for (id, s) in others where live[id] == nil || live[id]!.inVehicle {
+        for (id, s) in others where live[id] == nil {
             s.inst?.node.removeFromParentNode(); others[id] = nil
         }
-        for (id, r) in live where !r.inVehicle {
+        for (id, r) in live {
+            var seated: (pos: SIMD3<Float>, rot: simd_quatf)?
+            if r.inVehicle {
+                guard let st = renderer?.vehicles.seat(vehicle: r.vehicle, seat: r.seat) else {
+                    others[id]?.inst?.node.isHidden = true
+                    continue
+                }
+                seated = st
+            }
             var s = others[id] ?? Slot(inst: nil, skin: -1)
             if s.skin != r.skin || s.inst == nil {
                 if let t = template(r.skin) {
@@ -254,6 +274,16 @@ final class PedSystem {
                     others[id] = s
                     continue
                 }
+            }
+            if let seated, let inst = s.inst {
+                s.shown = seated.pos; s.last = seated.pos; s.placed = true
+                inst.node.isHidden = false
+                inst.node.simdPosition = seated.pos
+                inst.node.simdOrientation = seated.rot
+                inst.animate(speed: 0, airborne: false, dt: dt, lib: res.anims, fixed: r.seat == 0 ? "car_sit" : "car_sitp")
+                drawn.insert(id)
+                others[id] = s
+                continue
             }
             if !s.placed { s.shown = r.pos; s.last = r.pos; s.angle = r.angle; s.placed = true }
             let d = r.pos - s.shown

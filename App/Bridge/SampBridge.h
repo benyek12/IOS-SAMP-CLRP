@@ -47,6 +47,10 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
     SampEventKindMarkers,
     SampEventKindSetFacing,
     SampEventKindSetSkin,
+    // ---- kendaraan ----
+    SampEventKindVehicleAngle,
+    SampEventKindVehicleHealth,
+    SampEventKindVehicleParams,
 };
 
 @interface SampScoreRow : NSObject
@@ -86,6 +90,10 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
 @property (nonatomic) float x, y, z;
 /// target (RaceCheckpoint berikutnya, GangZone maks)
 @property (nonatomic) float tx, ty, tz;
+/// RemoteSync: rotasi seperti yang dikirim SA-MP (w, x, y, z; bentuk konjugat) dan kecepatan (satuan GTA per frame)
+@property (nonatomic) float qw, qx, qy, qz;
+@property (nonatomic) BOOL haveQuat;
+@property (nonatomic) float vx, vy, vz;
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic, copy) NSString *button1;
@@ -139,6 +147,19 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
 /// Posisi dari pemain yang berjalan di dunia 3D: kecepatan (satuan GTA per frame), tombol, dan analog.
 - (void)moveFootX:(float)x y:(float)y z:(float)z angle:(float)angle health:(NSInteger)health armour:(NSInteger)armour
                vx:(float)vx vy:(float)vy vz:(float)vz keys:(NSInteger)keys upDown:(NSInteger)upDown leftRight:(NSInteger)leftRight;
+
+/// Pemain di kendaraan (sopir atau penumpang). Rotasi diberikan dalam bentuk biasa (w, x, y, z);
+/// jembatan mengubahnya ke bentuk konjugat yang dipakai SA-MP.
+- (void)driveCar:(NSInteger)vehicleId seat:(NSInteger)seat x:(float)x y:(float)y z:(float)z
+              qw:(float)qw qx:(float)qx qy:(float)qy qz:(float)qz
+              vx:(float)vx vy:(float)vy vz:(float)vz carHealth:(float)carHealth
+          health:(NSInteger)health armour:(NSInteger)armour keys:(NSInteger)keys upDown:(NSInteger)upDown leftRight:(NSInteger)leftRight;
+/// Naik (OnPlayerEnterVehicle) / turun (OnPlayerExitVehicle).
+- (void)enterVehicle:(NSInteger)vehicleId passenger:(BOOL)passenger;
+- (void)exitVehicle:(NSInteger)vehicleId;
+/// Dimasukkan/dikeluarkan server (PutPlayerInVehicle / RemovePlayerFromVehicle): ganti jenis sinkron tanpa RPC.
+/// seat < 0 = kembali jalan kaki.
+- (void)setInVehicle:(NSInteger)vehicleId seat:(NSInteger)seat;
 
 + (SampServerInfo *)queryHost:(NSString *)host port:(NSInteger)port timeoutMs:(NSInteger)timeoutMs;
 + (NSInteger)customModelCount;

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import simd
 
 struct ChatLine: Identifiable {
     let id = UUID()
@@ -79,6 +80,7 @@ final class SampSession: ObservableObject {
         dialog = nil; tdSelectColor = nil; classSelect = false; hasPos = false
         map.reset()
         PedLive.shared.reset()
+        VehicleLive.shared.reset()
         health = 100; armour = 0; money = 0; wanted = 0
         phase = .connecting
         addChat("{00E5FF}Menyambung ke \(server.title) (\(server.key))...")
@@ -157,6 +159,33 @@ final class SampSession: ObservableObject {
                          vx: m.velocity.x, vy: m.velocity.y, vz: m.velocity.z, keys: m.keys, upDown: m.upDown, leftRight: m.leftRight)
     }
 
+    /// Gerak kendaraan dari dunia 3D (sopir atau penumpang): kirim sinkron kendaraan.
+    func moveCar(_ m: CarMove) {
+        guard phase == .spawned else { return }
+        let f = m.rot.act(SIMD3<Float>(0, 1, 0))
+        var a = atan2(-f.x, f.y) * 180 / .pi
+        if a < 0 { a += 360 }
+        pos = (m.pos.x, m.pos.y, m.pos.z, a); hasPos = true
+        lastLocalMove = Date()
+        map.setMeLocal(x: m.pos.x, y: m.pos.y, z: m.pos.z, angle: a)
+        let q = m.rot.normalized
+        bridge.driveCar(m.vehicleId, seat: m.seat, x: m.pos.x, y: m.pos.y, z: m.pos.z,
+                        qw: q.real, qx: q.imag.x, qy: q.imag.y, qz: q.imag.z,
+                        vx: m.velocity.x, vy: m.velocity.y, vz: m.velocity.z, carHealth: m.carHealth,
+                        health: health, armour: armour, keys: m.keys, upDown: m.upDown, leftRight: m.leftRight)
+    }
+
+    /// Naik/turun kendaraan dari dunia 3D.
+    func vehicleAction(_ a: VehicleAction) {
+        guard phase == .spawned else { return }
+        switch a {
+        case .enter(let id, let passenger): bridge.enterVehicle(id, passenger: passenger)
+        case .exit(let id): bridge.exitVehicle(id)
+        case .seated(let id, let seat): bridge.setInVehicle(id, seat: seat)
+        case .left: bridge.setInVehicle(-1, seat: -1)
+        }
+    }
+
     // MARK: polling
 
     private func poll() {
@@ -181,6 +210,12 @@ final class SampSession: ObservableObject {
         switch e.kind {
         case .joined, .spawnInfo, .setSkin, .playerIn, .playerOut, .remoteSync:
             PedLive.shared.handle(e)
+        default: break
+        }
+        switch e.kind {
+        case .joined, .vehicleIn, .vehicleOut, .vehiclePos, .vehicleAngle, .vehicleHealth, .vehicleParams,
+             .putInVehicle, .removeFromVehicle, .remoteSync, .playerOut:
+            VehicleLive.shared.handle(e)
         default: break
         }
         switch e.kind {

@@ -10,6 +10,8 @@ struct World3DView: UIViewRepresentable {
     var hour: Int
     let world: WorldData
     var onMove: (FootMove) -> Void
+    var onCar: (CarMove) -> Void = { _ in }
+    var onVehicle: (VehicleAction) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(world: world) }
 
@@ -32,13 +34,20 @@ struct World3DView: UIViewRepresentable {
     func updateUIView(_ v: SCNView, context: Context) {
         let c = context.coordinator
         c.onMove = onMove
+        c.onCar = onCar
+        c.onVehicle = onVehicle
         if let me = live.me {
             if c.seq != live.teleportSeq || !c.placed {
                 c.seq = live.teleportSeq
                 c.placed = true
                 c.controller.teleport(SIMD3(me.x, me.y, me.z), angle: me.angle)
+                // SetPlayerPos saat di kendaraan = dikeluarkan dari kendaraan oleh server (seperti GTA)
+                if c.car.active && c.placedOnce && simd_distance(SIMD3(me.x, me.y, me.z), c.car.pos) > 3 {
+                    c.leaveCar(sendRpc: false, keepPos: true)
+                }
+                c.placedOnce = true
             }
-            c.renderer.setPlayer(x: me.x, y: me.y, z: me.z, angle: me.angle)
+            if !c.car.active { c.renderer.setPlayer(x: me.x, y: me.y, z: me.z, angle: me.angle) }
         }
         c.area = Int32(live.interior)
         if c.hour != hour { c.hour = hour; c.renderer.setHour(hour) }
@@ -60,7 +69,12 @@ struct World3DView: UIViewRepresentable {
         var seq = -1
         var placed = false
         var onMove: ((FootMove) -> Void)?
+        var onCar: ((CarMove) -> Void)?
+        var onVehicle: ((VehicleAction) -> Void)?
         let controller = PlayerController()
+        let car = CarController()
+        var placedOnce = false
+        private var nearCheck = 0
         private var link: CADisplayLink?
         private var lastStep: CFTimeInterval = 0
         private var timer: Timer?
@@ -93,17 +107,104 @@ struct World3DView: UIViewRepresentable {
             defer { lastStep = now }
             guard lastStep > 0 else { return }
             let dt = Float(min(0.1, now - lastStep))
+            let vl = VehicleLive.shared
+            handleVehicleRequests()
             var speed: Float = 0
-            if let m = controller.step(dt: dt, yaw: renderer.yaw, collision: renderer.collision, inWater: area == 0) {
+            var seated: (pos: SIMD3<Float>, rot: simd_quatf, anim: String)?
+            if car.active {
+                if let m = car.step(dt: dt, collision: renderer.collision, area: area) {
+                    let angle = car.heading * 180 / .pi
+                    renderer.setPlayer(x: m.pos.x, y: m.pos.y, z: m.pos.z, angle: angle < 0 ? angle + 360 : angle)
+                    renderer.vehicles.mine = car.driving ? (car.vehicleId, m.pos, m.rot, m.steer) : nil
+                    renderer.followHeading(car.heading, speed: m.speed, dt: dt)
+                    onCar?(m)
+                }
+            } else if let m = controller.step(dt: dt, yaw: renderer.yaw, collision: renderer.collision, inWater: area == 0) {
                 renderer.setPlayer(x: m.pos.x, y: m.pos.y, z: m.pos.z, angle: m.angle)
                 onMove?(m)
                 speed = simd_length(SIMD2(m.velocity.x, m.velocity.y)) * 50
             }
-            renderer.animatePeds(dt: dt, speed: speed, airborne: controller.airborne)
+            renderer.animateVehicles(dt: dt)
+            if car.active, let st = renderer.vehicles.seat(vehicle: car.vehicleId, seat: car.seat) {
+                seated = (st.pos, st.rot, car.seat == 0 ? "car_sit" : "car_sitp")
+            }
+            renderer.animatePeds(dt: dt, speed: speed, airborne: car.active ? false : controller.airborne, seated: seated)
+
+            // tombol naik: kendaraan terdekat
+            nearCheck += 1
+            if nearCheck % 6 == 0 {
+                let near = car.active ? nil : renderer.vehicles.nearest(to: controller.pos, area: area)
+                if vl.near != near { vl.near = near }
+                if vl.inside != car.active { vl.inside = car.active }
+            }
+        }
+
+        /// Tombol layar dan perintah server untuk naik/turun kendaraan.
+        private func handleVehicleRequests() {
+            let vl = VehicleLive.shared
+            if car.active {
+                if vl.removed { vl.removed = false; leaveCar(sendRpc: false, keepPos: false); return }
+                if vl.cars[car.vehicleId] == nil { leaveCar(sendRpc: false, keepPos: false); return }
+                if vl.request == .exit { vl.request = nil; leaveCar(sendRpc: true, keepPos: false) }
+                if let p = vl.putIn, p.id != car.vehicleId || p.seat != car.seat {
+                    vl.putIn = nil
+                    enterCar(p.id, seat: p.seat, rpc: false)
+                } else { vl.putIn = nil }
+                vl.request = nil
+                return
+            }
+            vl.removed = false
+            if let p = vl.putIn, vl.cars[p.id] != nil {
+                vl.putIn = nil
+                enterCar(p.id, seat: p.seat, rpc: false)
+                return
+            }
+            guard let r = vl.request else { return }
+            vl.request = nil
+            guard r != .exit, let id = renderer.vehicles.nearest(to: controller.pos, area: area), let c = vl.cars[id] else { return }
+            if c.locked { vl.showNotice("Kendaraan dikunci"); return }
+            if r == .enterDriver {
+                enterCar(id, seat: 0, rpc: true)
+            } else {
+                guard let t = renderer.vehicles.template(model: c.model) else { return }
+                // kursi penumpang kosong pertama
+                let taken = Set(PedLive.shared.remotes.values.filter { $0.inVehicle && $0.vehicle == id }.map { $0.seat })
+                let maxSeat = t.isBike ? 1 : 3
+                guard let s = (1...maxSeat).first(where: { !taken.contains($0) }) else { vl.showNotice("Kursi penuh"); return }
+                enterCar(id, seat: s, rpc: true)
+            }
+        }
+
+        func enterCar(_ id: Int, seat: Int, rpc: Bool) {
+            guard let c = VehicleLive.shared.cars[id] else { return }
+            car.start(id: id, seat: seat, car: c, template: renderer.vehicles.template(model: c.model))
+            VehicleLive.shared.inside = true
+            VehicleLive.shared.near = nil
+            onVehicle?(rpc ? .enter(id: id, passenger: seat != 0) : .seated(id: id, seat: seat))
+        }
+
+        func leaveCar(sendRpc: Bool, keepPos: Bool) {
+            guard car.active else { return }
+            let id = car.vehicleId
+            if !keepPos {
+                // turun di sisi kiri kendaraan
+                let side: Float = car.seat == 1 || car.seat == 3 ? 1 : -1
+                let h = car.heading
+                let right = SIMD2<Float>(cos(h), sin(h))
+                let p = car.pos + SIMD3(right.x * side * 1.8, right.y * side * 1.8, 0.4)
+                var a = h * 180 / .pi
+                if a < 0 { a += 360 }
+                controller.teleport(p, angle: a)
+            }
+            car.stop()
+            renderer.vehicles.mine = nil
+            VehicleLive.shared.inside = false
+            onVehicle?(sendRpc ? .exit(id: id) : .left)
         }
 
         @objc func pan(_ g: UIPanGestureRecognizer) {
             if g.state == .began { startYaw = renderer.yaw; startPitch = renderer.pitch }
+            renderer.lastManualCamera = CACurrentMediaTime()
             let t = g.translation(in: g.view)
             renderer.yaw = startYaw - Float(t.x) * 0.008
             renderer.pitch = min(1.45, max(0.05, startPitch + Float(t.y) * 0.006))
@@ -116,4 +217,12 @@ struct World3DView: UIViewRepresentable {
             renderer.updateCamera()
         }
     }
+}
+
+/// Naik/turun kendaraan, untuk dikirim ke server.
+enum VehicleAction {
+    case enter(id: Int, passenger: Bool)   // pemain menekan NAIK / PENUMPANG
+    case exit(id: Int)                     // pemain menekan TURUN
+    case seated(id: Int, seat: Int)        // dimasukkan server (PutPlayerInVehicle)
+    case left                              // dikeluarkan server
 }

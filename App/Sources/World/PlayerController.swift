@@ -152,16 +152,18 @@ struct JoystickView: View {
 /// Tombol LARI (tahan) dan LOMPAT di kanan bawah.
 struct MoveButtons: View {
     @State private var sprinting = false
+    @ObservedObject private var vehicle = VehicleLive.shared
 
     var body: some View {
         HStack(spacing: 14) {
-            Text("LARI").font(BenyekFont.condensed(15)).foregroundColor(.white)
+            Text(vehicle.inside ? "REM" : "LARI").font(BenyekFont.condensed(15)).foregroundColor(.white)
                 .frame(width: 62, height: 62)
                 .background(Circle().fill(Neon.glass).overlay(Circle().fill(Neon.buttonFill).opacity(sprinting ? 1 : 0)))
                 .overlay(Circle().stroke(Neon.edge, lineWidth: 1.2))
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { _ in if !sprinting { sprinting = true; PlayerInput.shared.sprint = true } }
                     .onEnded { _ in sprinting = false; PlayerInput.shared.sprint = false })
+            if !vehicle.inside {
             Button { PlayerInput.shared.jumpRequested = true } label: {
                 Image(systemName: "arrow.up.to.line").font(.system(size: 20, weight: .bold)).foregroundColor(.white)
                     .frame(width: 62, height: 62)
@@ -169,6 +171,7 @@ struct MoveButtons: View {
                     .overlay(Circle().stroke(Neon.edge, lineWidth: 1.2))
             }
             .buttonStyle(.plain)
+            }
         }
     }
 }

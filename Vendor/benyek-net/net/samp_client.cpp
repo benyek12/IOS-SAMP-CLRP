@@ -2910,6 +2910,15 @@ void SampClient::enterVehicle(uint16_t vehicleId, bool passenger) {
     });
 }
 
+void SampClient::setInVehicle(uint16_t vehicleId, int seat) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    actions_.push_back([this, vehicleId, seat] {
+        carMode_ = seat < 0 ? 0 : (seat == 0 ? 1 : 2);
+        lastCarSync_ = 0;
+        if (seat >= 0) log(std::string("di kendaraan ") + std::to_string(vehicleId) + " kursi " + std::to_string(seat));
+    });
+}
+
 void SampClient::exitVehicle(uint16_t vehicleId) {
     std::lock_guard<std::mutex> lock(mutex_);
     actions_.push_back([this, vehicleId] {

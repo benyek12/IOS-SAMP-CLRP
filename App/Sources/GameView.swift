@@ -14,7 +14,10 @@ struct GameView: View {
     var body: some View {
         ZStack {
             if settings.world3D, let data = world.data, world.isReady, session.phase == .spawned {
-                World3DView(live: session.map, hour: session.hour, world: data) { session.moveLocal($0) }.ignoresSafeArea()
+                World3DView(live: session.map, hour: session.hour, world: data,
+                            onMove: { session.moveLocal($0) },
+                            onCar: { session.moveCar($0) },
+                            onVehicle: { session.vehicleAction($0) }).ignoresSafeArea()
             } else {
                 PageBackground()
             }
@@ -38,6 +41,7 @@ struct GameView: View {
                                 RadarView(live: session.map, diameter: 104 * settings.hudScale)
                                     .onTapGesture { showMap = true }
                             }
+                            VehicleButtons().opacity(max(settings.buttonOpacity, 0.85))
                             MoveButtons().opacity(settings.buttonOpacity)
                         }
                     }

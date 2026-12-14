@@ -69,6 +69,9 @@ static SampEventKind kindOf(SampEvent::Type t) {
         case T::VehiclePos: return SampEventKindVehiclePos;
         case T::PutInVehicle: return SampEventKindPutInVehicle;
         case T::RemoveFromVehicle: return SampEventKindRemoveFromVehicle;
+        case T::VehicleAngle: return SampEventKindVehicleAngle;
+        case T::VehicleHealth: return SampEventKindVehicleHealth;
+        case T::VehicleParams: return SampEventKindVehicleParams;
         case T::Markers: return SampEventKindMarkers;
         case T::SetFacing: return SampEventKindSetFacing;
         case T::SetSkin: return SampEventKindSetSkin;
@@ -152,6 +155,14 @@ static SampEventKind kindOf(SampEvent::Type t) {
         o.tx = ev.target.x;
         o.ty = ev.target.y;
         o.tz = ev.target.z;
+        o.qw = ev.quat[0];
+        o.qx = ev.quat[1];
+        o.qy = ev.quat[2];
+        o.qz = ev.quat[3];
+        o.haveQuat = ev.haveQuat;
+        o.vx = ev.vel.x;
+        o.vy = ev.vel.y;
+        o.vz = ev.vel.z;
         o.title = NS(ev.title);
         o.text = NS(ev.text);
         o.button1 = NS(ev.button1);
@@ -248,7 +259,7 @@ static SampEventKind kindOf(SampEvent::Type t) {
     s.quat[0] = std::cos(rad / 2.0f);
     s.quat[1] = 0;
     s.quat[2] = 0;
-    s.quat[3] = std::sin(rad / 2.0f);
+    s.quat[3] = -std::sin(rad / 2.0f);  // SA-MP memakai konjugat rotasi (lihat headingFromQuat)
     s.health = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, health)));
     s.armour = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, armour)));
     _client->updateFoot(s);
@@ -263,7 +274,7 @@ static SampEventKind kindOf(SampEvent::Type t) {
     s.quat[0] = std::cos(rad / 2.0f);
     s.quat[1] = 0;
     s.quat[2] = 0;
-    s.quat[3] = std::sin(rad / 2.0f);
+    s.quat[3] = -std::sin(rad / 2.0f);  // SA-MP memakai konjugat rotasi (lihat headingFromQuat)
     s.velocity = {vx, vy, vz};
     s.keys = static_cast<uint16_t>(keys & 0xFFFF);
     s.upDown = static_cast<uint16_t>(static_cast<int16_t>(upDown));
@@ -271,6 +282,42 @@ static SampEventKind kindOf(SampEvent::Type t) {
     s.health = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, health)));
     s.armour = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, armour)));
     _client->updateFoot(s);
+}
+
+- (void)driveCar:(NSInteger)vehicleId seat:(NSInteger)seat x:(float)x y:(float)y z:(float)z
+              qw:(float)qw qx:(float)qx qy:(float)qy qz:(float)qz
+              vx:(float)vx vy:(float)vy vz:(float)vz carHealth:(float)carHealth
+          health:(NSInteger)health armour:(NSInteger)armour keys:(NSInteger)keys upDown:(NSInteger)upDown leftRight:(NSInteger)leftRight {
+    if (!_client || vehicleId < 0) return;
+    benyek::net::CarState s;
+    s.vehicleId = static_cast<uint16_t>(vehicleId);
+    s.seat = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(7, seat)));
+    s.pos = {x, y, z};
+    // konjugat: begitulah SA-MP menyimpan rotasi kendaraan
+    s.quat[0] = qw;
+    s.quat[1] = -qx;
+    s.quat[2] = -qy;
+    s.quat[3] = -qz;
+    s.velocity = {vx, vy, vz};
+    s.carHealth = carHealth;
+    s.keys = static_cast<uint16_t>(keys & 0xFFFF);
+    s.upDown = static_cast<uint16_t>(static_cast<int16_t>(upDown));
+    s.leftRight = static_cast<uint16_t>(static_cast<int16_t>(leftRight));
+    s.health = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, health)));
+    s.armour = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, armour)));
+    _client->updateCar(s);
+}
+
+- (void)enterVehicle:(NSInteger)vehicleId passenger:(BOOL)passenger {
+    if (_client && vehicleId >= 0) _client->enterVehicle(static_cast<uint16_t>(vehicleId), passenger);
+}
+
+- (void)exitVehicle:(NSInteger)vehicleId {
+    if (_client && vehicleId >= 0) _client->exitVehicle(static_cast<uint16_t>(vehicleId));
+}
+
+- (void)setInVehicle:(NSInteger)vehicleId seat:(NSInteger)seat {
+    if (_client) _client->setInVehicle(vehicleId < 0 ? 0 : static_cast<uint16_t>(vehicleId), static_cast<int>(vehicleId < 0 ? -1 : seat));
 }
 
 + (SampServerInfo *)queryHost:(NSString *)host port:(NSInteger)port timeoutMs:(NSInteger)timeoutMs {
