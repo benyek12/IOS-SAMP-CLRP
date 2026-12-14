@@ -46,6 +46,7 @@ struct RootView: View {
         guard settings.nicknameValid else { askNick = true; return }
         let s = settings.selectedServer
         MapAssets.shared.load()
+        WorldStore.shared.refresh()
         session.connect(server: s, nickname: settings.nickname, pcIdentity: settings.pcIdentity)
         session.maxChat = max(50, settings.chatLines * 10)
         showGame = true

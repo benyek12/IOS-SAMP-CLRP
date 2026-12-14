@@ -70,6 +70,131 @@ actor GameFiles {
         return out
     }
 
+    // MARK: file besar (dunia 3D)
+
+    /// Tempat file disimpan di HP (dipakai juga oleh data()).
+    nonisolated func localURL(_ path: String) -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("game", isDirectory: true).appendingPathComponent(path)
+    }
+
+    /// Nama persis di paket (huruf besar/kecil bisa beda dengan yang diminta).
+    func entryName(_ path: String) async throws -> String {
+        let list = try await directory()
+        guard let hit = list.keys.first(where: { $0.caseInsensitiveCompare(path) == .orderedSame }) else { throw Failure.missing(path) }
+        return hit
+    }
+
+    /// Ukuran unduhan (terkompresi) dan ukuran di HP untuk file yang belum ada atau sudah berubah.
+    func pending(_ paths: [String]) async throws -> (download: Int64, disk: Int64) {
+        let list = try await directory()
+        let crcs = loadCrcs()
+        var dl: Int64 = 0, disk: Int64 = 0
+        for p in paths {
+            guard let hit = list.first(where: { $0.key.caseInsensitiveCompare(p) == .orderedSame }) else { continue }
+            if crcs[hit.key] == hit.value.crc, fileSize(localURL(hit.key)) == hit.value.usize { continue }
+            dl += hit.value.csize
+            disk += hit.value.usize
+        }
+        return (dl, disk)
+    }
+
+    /// File sudah ada di HP (dicek dari CRC yang tersimpan dan ukurannya, tanpa internet).
+    nonisolated func installedLocally(_ path: String) -> URL? {
+        let base = localURL("")
+        guard let d = try? Data(contentsOf: base.appendingPathComponent(".crc.json")),
+              let crcs = try? JSONDecoder().decode([String: UInt32].self, from: d) else { return nil }
+        guard let name = crcs.keys.first(where: { $0.caseInsensitiveCompare(path) == .orderedSame }) else { return nil }
+        let u = localURL(name)
+        return FileManager.default.fileExists(atPath: u.path) ? u : nil
+    }
+
+    /// Unduh satu file besar sambil langsung dibuka (inflate) ke disk. `progress` menerima byte terkompresi
+    /// yang sudah masuk. Kalau file di HP sudah sama (CRC), tidak diunduh lagi.
+    func install(_ path: String, progress: @escaping @Sendable (Int64) -> Void) async throws -> URL {
+        let list = try await directory()
+        guard let hit = list.first(where: { $0.key.caseInsensitiveCompare(path) == .orderedSame }) else { throw Failure.missing(path) }
+        let name = hit.key, e = hit.value
+        let local = localURL(name)
+        var crcs = loadCrcs()
+        if crcs[name] == e.crc, fileSize(local) == e.usize { progress(e.csize); return local }
+
+        let head = try await range(e.offset, 30)
+        guard head.count >= 30, head.u32(0) == 0x04034b50 else { throw Failure.notZip }
+        let start = e.offset + 30 + Int64(head.u16(26)) + Int64(head.u16(28))
+        try fm.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let tmp = local.appendingPathExtension("part")
+        try? fm.removeItem(at: tmp)
+        fm.createFile(atPath: tmp.path, contents: nil)
+        guard let out = FileHandle(forWritingAtPath: tmp.path) else { throw Failure.inflate }
+        defer { try? out.close() }
+
+        var lastError: Error = Failure.badResponse(0)
+        for attempt in 0..<2 {
+            let r = try await resolve()
+            var req = URLRequest(url: r.url)
+            req.setValue("bytes=\(start)-\(start + e.csize - 1)", forHTTPHeaderField: "Range")
+            req.timeoutInterval = 60
+            let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code != 206 {
+                lastError = Failure.badResponse(code)
+                if attempt == 0 && (code == 403 || code == 404) { resolved = nil; continue }
+                throw lastError
+            }
+            let inflater = try StreamInflater(raw: e.method == 0)
+            var crc: UInt32 = 0xFFFFFFFF
+            var written: Int64 = 0
+            var got: Int64 = 0
+            let chunk = 1 << 18
+            var buf = [UInt8]()
+            buf.reserveCapacity(chunk)
+            func sink(_ b: UnsafeRawBufferPointer) throws {
+                crc = CRC32.update(crc, b)
+                written += Int64(b.count)
+                out.write(Data(b))
+            }
+            for try await byte in bytes {
+                buf.append(byte)
+                if buf.count == chunk {
+                    try Task.checkCancellation()
+                    try buf.withUnsafeBytes { try inflater.feed($0, final: false, sink: sink) }
+                    got += Int64(buf.count)
+                    progress(got)
+                    buf.removeAll(keepingCapacity: true)
+                }
+            }
+            try buf.withUnsafeBytes { try inflater.feed($0, final: true, sink: sink) }
+            got += Int64(buf.count)
+            progress(got)
+            guard written == e.usize, crc ^ 0xFFFFFFFF == e.crc else { throw Failure.inflate }
+            try out.close()
+            try? fm.removeItem(at: local)
+            try fm.moveItem(at: tmp, to: local)
+            crcs = loadCrcs()
+            crcs[name] = e.crc
+            saveCrcs(crcs)
+            return local
+        }
+        throw lastError
+    }
+
+    /// Hapus file yang diunduh (untuk tombol HAPUS di pengaturan).
+    func remove(_ paths: [String]) {
+        var crcs = loadCrcs()
+        for p in paths {
+            for k in crcs.keys where k.caseInsensitiveCompare(p) == .orderedSame {
+                try? fm.removeItem(at: localURL(k))
+                crcs[k] = nil
+            }
+        }
+        saveCrcs(crcs)
+    }
+
+    private func fileSize(_ u: URL) -> Int64 {
+        ((try? fm.attributesOfItem(atPath: u.path)[.size]) as? NSNumber)?.int64Value ?? -1
+    }
+
     // MARK: daftar isi ZIP
 
     private func directory() async throws -> [String: Entry] {
@@ -194,6 +319,61 @@ enum CRC32 {
         return c ^ 0xFFFFFFFF
     }
     static func of(_ s: String) -> UInt32 { of(Data(s.utf8)) }
+    /// Lanjutkan CRC berjalan (mulai dari 0xFFFFFFFF, hasil akhir di-XOR 0xFFFFFFFF).
+    static func update(_ start: UInt32, _ b: UnsafeRawBufferPointer) -> UInt32 {
+        var c = start
+        for x in b { c = table[Int((c ^ UInt32(x)) & 0xFF)] ^ (c >> 8) }
+        return c
+    }
+}
+
+/// Inflate (deflate mentah, seperti di ZIP) sedikit demi sedikit, supaya file ratusan MB tidak perlu
+/// ditampung utuh di memori.
+final class StreamInflater {
+    private let raw: Bool
+    private let stream: UnsafeMutablePointer<compression_stream>
+    private let outBuf: UnsafeMutablePointer<UInt8>
+    private let cap = 1 << 18
+    private var done = false
+
+    init(raw: Bool) throws {
+        self.raw = raw
+        stream = .allocate(capacity: 1)
+        outBuf = .allocate(capacity: 1 << 18)
+        if !raw {
+            guard compression_stream_init(stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
+                throw GameFiles.Failure.inflate
+            }
+        }
+    }
+
+    deinit {
+        if !raw { compression_stream_destroy(stream) }
+        stream.deallocate()
+        outBuf.deallocate()
+    }
+
+    func feed(_ input: UnsafeRawBufferPointer, final: Bool, sink: (UnsafeRawBufferPointer) throws -> Void) throws {
+        if raw {
+            if input.count > 0 { try sink(input) }
+            return
+        }
+        if done { return }
+        let base = input.bindMemory(to: UInt8.self).baseAddress
+        stream.pointee.src_ptr = UnsafePointer(base ?? UnsafePointer(outBuf))
+        stream.pointee.src_size = input.count
+        while true {
+            stream.pointee.dst_ptr = outBuf
+            stream.pointee.dst_size = cap
+            let st = compression_stream_process(stream, final ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : 0)
+            let produced = cap - stream.pointee.dst_size
+            if produced > 0 { try sink(UnsafeRawBufferPointer(start: outBuf, count: produced)) }
+            if st == COMPRESSION_STATUS_ERROR { throw GameFiles.Failure.inflate }
+            if st == COMPRESSION_STATUS_END { done = true; return }
+            if stream.pointee.src_size == 0 && produced < cap && !final { return }
+            if final && produced == 0 && stream.pointee.src_size == 0 { return }
+        }
+    }
 }
 
 extension Data {

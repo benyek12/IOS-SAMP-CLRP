@@ -44,6 +44,7 @@ final class AppSettings: ObservableObject {
     @Published var showTimestamps: Bool { didSet { d.set(showTimestamps, forKey: "timestamps") } }
     @Published var chatHighlight: Bool { didSet { d.set(chatHighlight, forKey: "chat_highlight") } }
     @Published var showRadar: Bool { didSet { d.set(showRadar, forKey: "show_radar") } }
+    @Published var world3D: Bool { didSet { d.set(world3D, forKey: "world_3d") } }
 
     init() {
         nickname = d.string(forKey: "nickname") ?? ""
@@ -59,6 +60,7 @@ final class AppSettings: ObservableObject {
         showTimestamps = d.bool(forKey: "timestamps")
         chatHighlight = d.object(forKey: "chat_highlight") as? Bool ?? true
         showRadar = d.object(forKey: "show_radar") as? Bool ?? true
+        world3D = d.object(forKey: "world_3d") as? Bool ?? true
     }
 
     var allServers: [ServerEntry] {

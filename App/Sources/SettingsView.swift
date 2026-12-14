@@ -41,6 +41,8 @@ struct SettingsView: View {
                     NeonToggleRow(title: "Radar", subtitle: "Peta kecil di kiri bawah, ketuk untuk peta penuh", isOn: $settings.showRadar)
                 }
 
+                World3DSection()
+
                 NeonSection(icon: "wifi", title: "Koneksi", subtitle: "Cara masuk server") {
                     Text("Masuk server khusus PC").font(.system(size: 15, weight: .semibold)).foregroundColor(Neon.text)
                     NeonChips(options: ["Selalu PC", "Mati"], selected: settings.pcIdentity ? 0 : 1) { settings.pcIdentity = $0 == 0 }
@@ -186,5 +188,47 @@ struct ActionTile: View {
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Neon.edgeSoft, lineWidth: 1))
         }
         .buttonStyle(.plain)
+    }
+}
+
+
+/// Unduh dan atur dunia 3D (kota GTA dari paket game resmi).
+struct World3DSection: View {
+    @EnvironmentObject var settings: AppSettings
+    @ObservedObject private var store = WorldStore.shared
+    @State private var confirmDelete = false
+
+    var body: some View {
+        NeonSection(icon: "building.2.fill", title: "Dunia 3D", subtitle: "Kota San Andreas di belakang layar game") {
+            NeonToggleRow(title: "Tampilkan kota 3D", subtitle: "Geser layar untuk memutar kamera, cubit untuk zoom", isOn: $settings.world3D)
+            switch store.state {
+            case .unknown:
+                Text("Memeriksa file kota…").font(.system(size: 13)).foregroundColor(Neon.textDim)
+            case .missing(let dl, let disk):
+                Text("Perlu unduh \(WorldStore.mb(dl)) dari paket game resmi (butuh ruang \(WorldStore.mb(disk))). Biarkan app tetap terbuka selama mengunduh.")
+                    .font(.system(size: 13)).foregroundColor(Neon.textDim)
+                NeonOutlineButton(title: "UNDUH KOTA", systemImage: "arrow.down.circle.fill") { store.download() }
+            case .downloading(let v, let label):
+                ProgressView(value: v).tint(Neon.magenta)
+                Text(label).font(.system(size: 12)).foregroundColor(Neon.textDim)
+                NeonOutlineButton(title: "BATAL", systemImage: "xmark") { store.cancel() }
+            case .loading:
+                ProgressView().tint(Neon.magenta)
+                Text("Membuka data kota…").font(.system(size: 12)).foregroundColor(Neon.textDim)
+            case .ready:
+                Text("Kota siap. Tampil otomatis setelah kamu spawn di server.").font(.system(size: 13)).foregroundColor(Neon.green)
+                NeonOutlineButton(title: "HAPUS FILE KOTA", systemImage: "trash") { confirmDelete = true }
+            case .failed(let msg):
+                Text(msg).font(.system(size: 13)).foregroundColor(Neon.red)
+                NeonOutlineButton(title: "COBA LAGI", systemImage: "arrow.clockwise") { store.download() }
+            }
+        }
+        .onAppear { store.refresh() }
+        .alert("Hapus file kota?", isPresented: $confirmDelete) {
+            Button("Hapus", role: .destructive) { store.remove() }
+            Button("Batal", role: .cancel) {}
+        } message: {
+            Text("Kota 3D tidak tampil sampai diunduh lagi.")
+        }
     }
 }

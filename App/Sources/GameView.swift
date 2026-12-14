@@ -9,10 +9,15 @@ struct GameView: View {
     @State private var showScores = false
     @State private var showMap = false
     @FocusState private var inputFocused: Bool
+    @ObservedObject private var world = WorldStore.shared
 
     var body: some View {
         ZStack {
-            PageBackground()
+            if settings.world3D, let data = world.data, world.isReady, session.phase == .spawned {
+                World3DView(live: session.map, hour: session.hour, world: data).ignoresSafeArea()
+            } else {
+                PageBackground()
+            }
             TextDrawLayer().ignoresSafeArea()
             GameTextLayer()
             VStack(spacing: 8) {
