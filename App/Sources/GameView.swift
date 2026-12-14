@@ -14,7 +14,7 @@ struct GameView: View {
     var body: some View {
         ZStack {
             if settings.world3D, let data = world.data, world.isReady, session.phase == .spawned {
-                World3DView(live: session.map, hour: session.hour, world: data).ignoresSafeArea()
+                World3DView(live: session.map, hour: session.hour, world: data) { session.moveLocal($0) }.ignoresSafeArea()
             } else {
                 PageBackground()
             }
@@ -29,7 +29,19 @@ struct GameView: View {
                     HudPanel().scaleEffect(settings.hudScale, anchor: .topTrailing)
                 }
                 Spacer()
-                if settings.showRadar && session.phase == .spawned && !session.classSelect {
+                if walking3D {
+                    HStack(alignment: .bottom) {
+                        JoystickView(size: 130 * settings.hudScale).opacity(settings.buttonOpacity)
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 10) {
+                            if settings.showRadar {
+                                RadarView(live: session.map, diameter: 104 * settings.hudScale)
+                                    .onTapGesture { showMap = true }
+                            }
+                            MoveButtons().opacity(settings.buttonOpacity)
+                        }
+                    }
+                } else if settings.showRadar && session.phase == .spawned && !session.classSelect {
                     HStack {
                         RadarView(live: session.map, diameter: 118 * settings.hudScale)
                             .onTapGesture { showMap = true }
@@ -79,6 +91,12 @@ struct GameView: View {
                     .overlay(Circle().stroke(Neon.edgeSoft, lineWidth: 1))
             }
         }
+    }
+
+    /// Dunia 3D tampil dan pemain bisa berjalan.
+    private var walking3D: Bool {
+        settings.world3D && world.isReady && world.data != nil && session.phase == .spawned && !session.classSelect
+            && session.dialog == nil && !session.paused
     }
 
     private var phaseText: String {

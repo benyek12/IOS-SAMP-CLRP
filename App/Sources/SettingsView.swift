@@ -200,7 +200,7 @@ struct World3DSection: View {
 
     var body: some View {
         NeonSection(icon: "building.2.fill", title: "Dunia 3D", subtitle: "Kota San Andreas di belakang layar game") {
-            NeonToggleRow(title: "Tampilkan kota 3D", subtitle: "Geser layar untuk memutar kamera, cubit untuk zoom", isOn: $settings.world3D)
+            NeonToggleRow(title: "Tampilkan kota 3D", subtitle: "Jalan pakai joystick kiri. Geser layar untuk memutar kamera, cubit untuk zoom", isOn: $settings.world3D)
             switch store.state {
             case .unknown:
                 Text("Memeriksa file kota…").font(.system(size: 13)).foregroundColor(Neon.textDim)

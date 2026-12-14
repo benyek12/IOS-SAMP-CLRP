@@ -635,3 +635,78 @@ final class WorldIndex {
         return out
     }
 }
+
+// MARK: - tabrakan (COL2/COL3 di dalam IMG, sama dengan versi PC)
+
+struct ColModel {
+    var verts: [SIMD3<Float>] = []
+    var faces: [SIMD3<UInt16>] = []
+    var boxes: [(min: SIMD3<Float>, max: SIMD3<Float>)] = []
+}
+
+final class ColLibrary {
+    private let img: ImgArchive
+    private var where_: [String: (offset: Int64, size: Int)] = [:]
+
+    init(img: ImgArchive) {
+        self.img = img
+        for (name, it) in img.items where name.hasSuffix(".col") {
+            guard let d = img.file.read(it.offset, min(it.size, Int(img.file.size - it.offset))) else { continue }
+            let r = ByteReader(d: d)
+            var p = 0
+            while p + 32 <= d.count {
+                let tag = d.subdata(in: (d.startIndex + p)..<(d.startIndex + p + 4))
+                guard tag == Data("COL2".utf8) || tag == Data("COL3".utf8) || tag == Data("COLL".utf8) || tag == Data("COL4".utf8) else { break }
+                let size = Int(r.u32(p + 4))
+                if tag != Data("COLL".utf8) {
+                    var nm = ""
+                    for k in 0..<22 {
+                        let c = r.u8(p + 8 + k)
+                        if c == 0 { break }
+                        nm.append(Character(UnicodeScalar(c)))
+                    }
+                    let key = nm.lowercased()
+                    if where_[key] == nil { where_[key] = (it.offset + Int64(p), size + 8) }
+                }
+                p += 8 + size
+            }
+        }
+    }
+
+    var count: Int { where_.count }
+
+    func load(_ name: String) -> ColModel? {
+        guard let w = where_[name], let d = img.file.read(w.offset, w.size), d.count >= 120 else { return nil }
+        let r = ByteReader(d: d)
+        let base = 4
+        let nb = Int(r.u16(74)), nf = Int(r.u16(76))
+        let ob = Int(r.u32(88)), ov = Int(r.u32(96)), of = Int(r.u32(100))
+        var m = ColModel()
+        var maxIdx = -1
+        if nf > 0 && base + of + nf * 8 <= d.count {
+            m.faces.reserveCapacity(nf)
+            for i in 0..<nf {
+                let o = base + of + 8 * i
+                let f = SIMD3(r.u16(o), r.u16(o + 2), r.u16(o + 4))
+                m.faces.append(f)
+                maxIdx = max(maxIdx, Int(max(f.x, max(f.y, f.z))))
+            }
+        }
+        if maxIdx >= 0 && base + ov + (maxIdx + 1) * 6 <= d.count {
+            m.verts.reserveCapacity(maxIdx + 1)
+            for i in 0...maxIdx {
+                let o = base + ov + 6 * i
+                m.verts.append(SIMD3(Float(r.i16(o)), Float(r.i16(o + 2)), Float(r.i16(o + 4))) / 128)
+            }
+        } else {
+            m.faces.removeAll()
+        }
+        if nb > 0 && base + ob + nb * 28 <= d.count {
+            for i in 0..<nb {
+                let o = base + ob + 28 * i
+                m.boxes.append((SIMD3(r.f32(o), r.f32(o + 4), r.f32(o + 8)), SIMD3(r.f32(o + 12), r.f32(o + 16), r.f32(o + 20))))
+            }
+        }
+        return m
+    }
+}

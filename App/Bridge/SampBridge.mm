@@ -253,6 +253,25 @@ static SampEventKind kindOf(SampEvent::Type t) {
     _client->updateFoot(s);
 }
 
+- (void)moveFootX:(float)x y:(float)y z:(float)z angle:(float)angle health:(NSInteger)health armour:(NSInteger)armour
+               vx:(float)vx vy:(float)vy vz:(float)vz keys:(NSInteger)keys upDown:(NSInteger)upDown leftRight:(NSInteger)leftRight {
+    if (!_client) return;
+    benyek::net::FootState s;
+    s.pos = {x, y, z};
+    const float rad = angle * static_cast<float>(M_PI) / 180.0f;
+    s.quat[0] = std::cos(rad / 2.0f);
+    s.quat[1] = 0;
+    s.quat[2] = 0;
+    s.quat[3] = std::sin(rad / 2.0f);
+    s.velocity = {vx, vy, vz};
+    s.keys = static_cast<uint16_t>(keys & 0xFFFF);
+    s.upDown = static_cast<uint16_t>(static_cast<int16_t>(upDown));
+    s.leftRight = static_cast<uint16_t>(static_cast<int16_t>(leftRight));
+    s.health = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, health)));
+    s.armour = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, armour)));
+    _client->updateFoot(s);
+}
+
 + (SampServerInfo *)queryHost:(NSString *)host port:(NSInteger)port timeoutMs:(NSInteger)timeoutMs {
     auto q = benyek::ios::queryServer(CP(host), static_cast<uint16_t>(port), static_cast<int>(timeoutMs));
     SampServerInfo *i = [SampServerInfo new];

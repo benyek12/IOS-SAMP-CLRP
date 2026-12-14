@@ -6,8 +6,9 @@ final class WorldData {
     let index: WorldIndex
     let img: ImgArchive
     let tex: TexDB
-    init(index: WorldIndex, img: ImgArchive, tex: TexDB) {
-        self.index = index; self.img = img; self.tex = tex
+    let cols: ColLibrary
+    init(index: WorldIndex, img: ImgArchive, tex: TexDB, cols: ColLibrary) {
+        self.index = index; self.img = img; self.tex = tex; self.cols = cols
     }
 }
 
@@ -165,7 +166,7 @@ final class WorldStore: ObservableObject {
         }
         index.finish()
         if index.instances.isEmpty { return .failure(LoadError(message: "Letak gedung tidak terbaca")) }
-        return .success(WorldData(index: index, img: img, tex: tex))
+        return .success(WorldData(index: index, img: img, tex: tex, cols: ColLibrary(img: img)))
     }
 
     /// IDE dan IPL yang disebut di gta.dat, ditulis sebagai jalur di paket (data/maps/...).

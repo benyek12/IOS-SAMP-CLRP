@@ -135,6 +135,9 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
 /// Tanda peta (OnPlayerClickMap).
 - (void)clickMapX:(float)x y:(float)y z:(float)z;
 - (void)updateFootX:(float)x y:(float)y z:(float)z angle:(float)angle health:(NSInteger)health armour:(NSInteger)armour;
+/// Posisi dari pemain yang berjalan di dunia 3D: kecepatan (satuan GTA per frame), tombol, dan analog.
+- (void)moveFootX:(float)x y:(float)y z:(float)z angle:(float)angle health:(NSInteger)health armour:(NSInteger)armour
+               vx:(float)vx vy:(float)vy vz:(float)vz keys:(NSInteger)keys upDown:(NSInteger)upDown leftRight:(NSInteger)leftRight;
 
 + (SampServerInfo *)queryHost:(NSString *)host port:(NSInteger)port timeoutMs:(NSInteger)timeoutMs;
 + (NSInteger)customModelCount;

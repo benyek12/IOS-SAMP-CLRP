@@ -15,6 +15,9 @@ final class WorldRenderer {
     let cameraNode = SCNNode()
     let device: MTLDevice?
     private let queue = DispatchQueue(label: "world.build", qos: .userInitiated)
+    private let colQueue = DispatchQueue(label: "world.collision", qos: .userInitiated)
+    let collision: WorldCollision
+    private(set) var area: Int32 = 0
     private let world: WorldData
     private let commandQueue: MTLCommandQueue?
 
@@ -49,6 +52,7 @@ final class WorldRenderer {
         self.world = world
         self.device = device
         self.commandQueue = device?.makeCommandQueue()
+        self.collision = WorldCollision(world: world, cols: world.cols)
         if #available(iOS 16.4, *), let device { useBC = device.supportsBCTextureCompression } else { useBC = false }
 
         root.eulerAngles.x = -.pi / 2
@@ -154,7 +158,9 @@ final class WorldRenderer {
 
     /// Dipanggil berkala dari main thread.
     func tick(area: Int32) {
+        self.area = area
         let c = SIMD2(target.x, target.y)
+        collision.update(center: c, area: area, queue: colQueue)
         guard simd_distance(c, lastCenter) > 15 || area != lastArea else { return }
         lastCenter = c
         if area != lastArea {

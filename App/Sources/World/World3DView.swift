@@ -8,6 +8,7 @@ struct World3DView: UIViewRepresentable {
     @ObservedObject var live: MapLive
     var hour: Int
     let world: WorldData
+    var onMove: (FootMove) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(world: world) }
 
@@ -29,7 +30,15 @@ struct World3DView: UIViewRepresentable {
 
     func updateUIView(_ v: SCNView, context: Context) {
         let c = context.coordinator
-        if let me = live.me { c.renderer.setPlayer(x: me.x, y: me.y, z: me.z, angle: me.angle) }
+        c.onMove = onMove
+        if let me = live.me {
+            if c.seq != live.teleportSeq || !c.placed {
+                c.seq = live.teleportSeq
+                c.placed = true
+                c.controller.teleport(SIMD3(me.x, me.y, me.z), angle: me.angle)
+            }
+            c.renderer.setPlayer(x: me.x, y: me.y, z: me.z, angle: me.angle)
+        }
         c.area = Int32(live.interior)
         if c.hour != hour { c.hour = hour; c.renderer.setHour(hour) }
         var list: [Int: (x: Float, y: Float, color: UInt32)] = [:]
@@ -47,6 +56,12 @@ struct World3DView: UIViewRepresentable {
         let renderer: WorldRenderer
         var area: Int32 = 0
         var hour = -1
+        var seq = -1
+        var placed = false
+        var onMove: ((FootMove) -> Void)?
+        let controller = PlayerController()
+        private var link: CADisplayLink?
+        private var lastStep: CFTimeInterval = 0
         private var timer: Timer?
         private var startYaw: Float = 0, startPitch: Float = 0, startDist: Float = 14
 
@@ -60,9 +75,27 @@ struct World3DView: UIViewRepresentable {
                 guard let self else { return }
                 self.renderer.tick(area: self.area)
             }
+            link?.invalidate()
+            let l = CADisplayLink(target: self, selector: #selector(frame(_:)))
+            l.preferredFramesPerSecond = 30
+            l.add(to: .main, forMode: .common)
+            link = l
         }
 
-        func stop() { timer?.invalidate(); timer = nil }
+        func stop() {
+            timer?.invalidate(); timer = nil
+            link?.invalidate(); link = nil
+        }
+
+        @objc func frame(_ l: CADisplayLink) {
+            let now = l.timestamp
+            defer { lastStep = now }
+            guard lastStep > 0 else { return }
+            let dt = Float(min(0.1, now - lastStep))
+            guard let m = controller.step(dt: dt, yaw: renderer.yaw, collision: renderer.collision, inWater: area == 0) else { return }
+            renderer.setPlayer(x: m.pos.x, y: m.pos.y, z: m.pos.z, angle: m.angle)
+            onMove?(m)
+        }
 
         @objc func pan(_ g: UIPanGestureRecognizer) {
             if g.state == .began { startYaw = renderer.yaw; startPitch = renderer.pitch }

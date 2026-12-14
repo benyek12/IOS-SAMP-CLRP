@@ -20,6 +20,8 @@ final class MapLive: ObservableObject {
     @Published var players: [Int: Blip] = [:]
     @Published var markersMode = 1
     @Published var waypoint: Point?
+    /// Naik setiap kali server memindahkan pemain (spawn, SetPlayerPos, arah hadap).
+    @Published var teleportSeq = 0
 
     private var pending: [Int: Blip] = [:]
     private var dirty = false
@@ -31,6 +33,12 @@ final class MapLive: ObservableObject {
     }
 
     func setMe(x: Float, y: Float, z: Float, angle: Float) {
+        me = Me(x: x, y: y, z: z, angle: angle)
+        teleportSeq += 1
+    }
+
+    /// Posisi dari gerakan pemain sendiri di dunia 3D (bukan perintah server).
+    func setMeLocal(x: Float, y: Float, z: Float, angle: Float) {
         me = Me(x: x, y: y, z: z, angle: angle)
     }
 

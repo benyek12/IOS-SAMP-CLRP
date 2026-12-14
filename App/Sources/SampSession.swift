@@ -62,6 +62,7 @@ final class SampSession: ObservableObject {
     private var tick = 0
     private var pos = (x: Float(0), y: Float(0), z: Float(0), angle: Float(0))
     private var hasPos = false
+    private var lastLocalMove = Date.distantPast
     var maxChat = 100
 
     var active: Bool {
@@ -145,6 +146,16 @@ final class SampSession: ObservableObject {
         bridge.clickMapX(x, y: y, z: 0)
     }
 
+    /// Gerak pemain dari dunia 3D: simpan posisi, perbarui peta, dan kirim sinkron jalan kaki.
+    func moveLocal(_ m: FootMove) {
+        guard phase == .spawned else { return }
+        pos = (m.pos.x, m.pos.y, m.pos.z, m.angle); hasPos = true
+        lastLocalMove = Date()
+        map.setMeLocal(x: m.pos.x, y: m.pos.y, z: m.pos.z, angle: m.angle)
+        bridge.moveFootX(m.pos.x, y: m.pos.y, z: m.pos.z, angle: m.angle, health: health, armour: armour,
+                         vx: m.velocity.x, vy: m.velocity.y, vz: m.velocity.z, keys: m.keys, upDown: m.upDown, leftRight: m.leftRight)
+    }
+
     // MARK: polling
 
     private func poll() {
@@ -159,7 +170,7 @@ final class SampSession: ObservableObject {
         if tick % 20 == 0 {
             let now = Date()
             gameTexts = gameTexts.filter { $0.value.until > now }
-            if phase == .spawned, hasPos {
+            if phase == .spawned, hasPos, Date().timeIntervalSince(lastLocalMove) > 1 {
                 bridge.updateFootX(pos.x, y: pos.y, z: pos.z, angle: pos.angle, health: health, armour: armour)
             }
         }
