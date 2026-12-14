@@ -359,6 +359,7 @@ final class PedAnim {
 final class AnimLibrary {
     private let data: Data
     private var offsets: [String: Int] = [:]
+    private var lower: [String: String] = [:]
     private var cache: [String: PedAnim] = [:]
     private let lock = NSLock()
 
@@ -373,6 +374,7 @@ final class AnimLibrary {
             let name = Self.name(r, p)
             let nobj = Int(r.u32(p + 24))
             offsets[name] = p
+            lower[name.lowercased()] = name
             p += 36
             for _ in 0..<nobj {
                 guard p + 36 <= data.count else { return }
@@ -384,6 +386,9 @@ final class AnimLibrary {
     }
 
     func has(_ name: String) -> Bool { offsets[name] != nil }
+
+    /// Nama asli di file untuk nama dari server (huruf besar/kecil diabaikan).
+    func find(_ name: String) -> String? { offsets[name] != nil ? name : lower[name.lowercased()] }
 
     func anim(_ name: String) -> PedAnim? {
         lock.lock(); defer { lock.unlock() }

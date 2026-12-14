@@ -20,7 +20,15 @@ final class PedLive {
     var mySkin = 0
     var remotes: [Int: Remote] = [:]
 
-    func reset() { myId = -1; mySkin = 0; remotes = [:] }
+    /// Animasi dari server (ApplyAnimation). Kunci -1 = pemain sendiri.
+    struct Play { var lib: String; var name: String; var loop: Bool; var freeze: Bool; var seq: Int }
+    var plays: [Int: Play] = [:]
+    /// Objek yang ditempel di badan (SetPlayerAttachedObject): pemain -> slot -> objek. Kunci -1 = pemain sendiri.
+    struct Attach { var model: Int; var bone: Int; var off: SIMD3<Float>; var rot: SIMD3<Float>; var scale: SIMD3<Float>; var seq: Int }
+    var attached: [Int: [Int: Attach]] = [:]
+    private var seq = 0
+
+    func reset() { myId = -1; mySkin = 0; remotes = [:]; plays = [:]; attached = [:] }
 
     func handle(_ e: SampEventObj) {
         let now = CACurrentMediaTime()
@@ -35,6 +43,24 @@ final class PedLive {
             remotes[e.a] = Remote(pos: SIMD3(e.x, e.y, e.z), angle: e.angle, skin: e.b, inVehicle: false, stamp: now)
         case .playerOut:
             remotes.removeValue(forKey: e.a)
+            plays.removeValue(forKey: e.a)
+            attached.removeValue(forKey: e.a)
+        case .animation:
+            seq += 1
+            plays[e.a] = Play(lib: e.title, name: e.text, loop: e.b & 1 != 0, freeze: e.b & 8 != 0, seq: seq)
+        case .animationClear:
+            plays.removeValue(forKey: e.a)
+        case .attachedObject:
+            let key = e.a == myId ? -1 : e.a
+            if e.eventId != 0 {
+                seq += 1
+                let sc = SIMD3<Float>(e.tx, e.ty, e.tz)
+                attached[key, default: [:]][e.b] = Attach(model: e.style, bone: Int(e.value), off: SIMD3(e.x, e.y, e.z),
+                                                          rot: SIMD3(e.rx, e.ry, e.rz),
+                                                          scale: (sc.x == 0 && sc.y == 0 && sc.z == 0) ? SIMD3(1, 1, 1) : sc, seq: seq)
+            } else {
+                attached[key]?.removeValue(forKey: e.b)
+            }
         // aktor (CreateActor): karakter diam dari server, disimpan di samping pemain dengan id terpisah
         case .actorShow:
             remotes[e.a] = Remote(pos: SIMD3(e.x, e.y, e.z), angle: e.angle, skin: e.b, inVehicle: false, stamp: now)
@@ -121,6 +147,39 @@ final class PedInstance {
     private var prev: PedAnim?
     private var prevTime: Float = 0
     private var blend: Float = 1
+    private var customDone = false
+    /// Objek tempel yang sedang tampil: slot -> (seq, node).
+    var attached: [Int: (seq: Int, node: SCNNode)] = [:]
+
+    /// Node tulang GTA (id HAnim), untuk objek tempel.
+    func bone(_ id: Int32) -> SCNNode? {
+        for (i, f) in template.model.frames.enumerated() where f.boneId == id { return frameNodes[i] }
+        return nil
+    }
+
+    /// Animasi dari server. Hasilnya false kalau animasi sekali-jalan sudah selesai.
+    func playCustom(_ a: PedAnim, key: String, loop: Bool, freeze: Bool, dt: Float) -> Bool {
+        if key != animName {
+            prev = anim; prevTime = time
+            anim = a; animName = key; time = 0
+            blend = prev == nil ? 1 : 0
+            customDone = false
+        }
+        let dur = max(a.duration, 0.01)
+        if loop {
+            time = (time + dt).truncatingRemainder(dividingBy: dur)
+        } else {
+            time = min(time + dt, dur - 0.001)
+            if time >= dur - 0.002 && !freeze { customDone = true }
+        }
+        if let p = prev {
+            prevTime = (prevTime + dt).truncatingRemainder(dividingBy: max(p.duration, 0.01))
+            blend = min(1, blend + dt / 0.18)
+            if blend >= 1 { prev = nil }
+        }
+        apply(a)
+        return !customDone
+    }
 
     init(_ t: PedTemplate) {
         template = t
@@ -251,6 +310,7 @@ final class PedSystem {
         }
         guard let inst = me.inst, let res else { return false }
         if let seated {
+            syncAttach(inst, key: -1)
             inst.node.simdPosition = seated.pos
             inst.node.simdOrientation = seated.rot
             inst.animate(speed: 0, airborne: false, dt: dt, lib: res.anims, fixed: seated.anim)
@@ -258,7 +318,12 @@ final class PedSystem {
         }
         inst.node.simdPosition = pos
         inst.node.simdOrientation = simd_quatf(angle: angle * .pi / 180, axis: SIMD3(0, 0, 1))
-        inst.animate(speed: speed, airborne: airborne, dt: dt, lib: res.anims)
+        syncAttach(inst, key: -1)
+        // animasi dari server berhenti kalau pemain bergerak sendiri
+        if PedLive.shared.plays[-1] != nil, speed > 0.6 || airborne { PedLive.shared.plays[-1] = nil }
+        if !playServer(inst, key: -1, dt: dt, res: res) {
+            inst.animate(speed: speed, airborne: airborne, dt: dt, lib: res.anims)
+        }
         return true
     }
 
@@ -293,6 +358,7 @@ final class PedSystem {
                 }
             }
             if let seated, let inst = s.inst {
+                syncAttach(inst, key: id)
                 s.shown = seated.pos; s.last = seated.pos; s.placed = true
                 inst.node.isHidden = false
                 inst.node.simdPosition = seated.pos
@@ -317,15 +383,76 @@ final class PedSystem {
                 inst.node.isHidden = dist > 160
                 inst.node.simdPosition = s.shown
                 inst.node.simdOrientation = simd_quatf(angle: s.angle * .pi / 180, axis: SIMD3(0, 0, 1))
+                if dist < 70 { syncAttach(inst, key: id) }
                 // yang jauh cukup dianimasikan sesekali
                 if dist < 70 || (frameCount + id) % 4 == 0 {
-                    inst.animate(speed: s.speed, airborne: false, dt: dist < 70 ? dt : dt * 4, lib: res.anims)
+                    let step = dist < 70 ? dt : dt * 4
+                    if !playServer(inst, key: id, dt: step, res: res) {
+                        inst.animate(speed: s.speed, airborne: false, dt: step, lib: res.anims)
+                    }
                 }
                 drawn.insert(id)
             }
             others[id] = s
         }
         return drawn
+    }
+
+    /// Putar animasi dari server kalau ada. false = pakai animasi gerak biasa.
+    private func playServer(_ inst: PedInstance, key: Int, dt: Float, res: PedResources) -> Bool {
+        guard let p = PedLive.shared.plays[key] else { return false }
+        let lib: AnimLibrary?
+        if p.lib.lowercased() == "ped" { lib = res.anims } else { lib = AnimStore.shared.library(p.lib) }
+        guard let lib else { return false }   // pustaka belum terunduh
+        guard let name = lib.find(p.name), let a = lib.anim(name) else {
+            PedLive.shared.plays[key] = nil
+            return false
+        }
+        if inst.playCustom(a, key: "\(p.seq)|\(name)", loop: p.loop, freeze: p.freeze, dt: dt) { return true }
+        if PedLive.shared.plays[key]?.seq == p.seq { PedLive.shared.plays[key] = nil }
+        return false
+    }
+
+    /// Tulang SA-MP (1-18) ke id tulang GTA.
+    private static let sampBones: [Int: Int32] = [
+        1: 3, 2: 5, 3: 32, 4: 22, 5: 34, 6: 24, 7: 41, 8: 51, 9: 43, 10: 53,
+        11: 52, 12: 42, 13: 33, 14: 23, 15: 31, 16: 21, 17: 4, 18: 8,
+    ]
+    private var attachModels: [Int: SCNNode?] = [:]
+    private var attachBuilding = Set<Int>()
+
+    /// Samakan objek tempel karakter dengan data server.
+    private func syncAttach(_ inst: PedInstance, key: Int) {
+        let want = PedLive.shared.attached[key] ?? [:]
+        for (slot, a) in inst.attached where want[slot]?.seq != a.seq {
+            a.node.removeFromParentNode()
+            inst.attached[slot] = nil
+        }
+        for (slot, a) in want where inst.attached[slot] == nil {
+            guard let tpl = attachModel(a.model) else { continue }
+            let gta = Self.sampBones[a.bone] ?? 3
+            guard let bone = inst.bone(gta) ?? inst.bone(3) else { continue }
+            let n = tpl.clone()
+            n.simdPosition = a.off
+            n.simdOrientation = ObjectLive.rotation(a.rot.x, a.rot.y, a.rot.z)
+            n.simdScale = a.scale
+            bone.addChildNode(n)
+            inst.attached[slot] = (a.seq, n)
+        }
+    }
+
+    private func attachModel(_ model: Int) -> SCNNode? {
+        if let t = attachModels[model] { return t }
+        guard let renderer, !attachBuilding.contains(model) else { return nil }
+        attachBuilding.insert(model)
+        renderer.buildQueue.async { [weak self, weak renderer] in
+            let tpl = renderer?.modelTemplate(Int32(model))
+            DispatchQueue.main.async {
+                self?.attachBuilding.remove(model)
+                self?.attachModels[model] = tpl
+            }
+        }
+        return nil
     }
 
     /// Template skin; kalau belum ada, dibangun di antrean latar dan nil dulu.

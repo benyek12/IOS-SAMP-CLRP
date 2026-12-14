@@ -98,6 +98,9 @@ static SampEventKind kindOf(SampEvent::Type t) {
         case T::ActorHide: return SampEventKindActorHide;
         case T::ActorPos: return SampEventKindActorPos;
         case T::ActorAngle: return SampEventKindActorAngle;
+        case T::Animation: return SampEventKindAnimation;
+        case T::AnimationClear: return SampEventKindAnimationClear;
+        case T::AttachedObject: return SampEventKindAttachedObject;
         default: return SampEventKindOther;
     }
 }

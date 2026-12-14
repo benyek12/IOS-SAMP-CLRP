@@ -74,6 +74,10 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
     SampEventKindActorHide,
     SampEventKindActorPos,
     SampEventKindActorAngle,
+    // ---- animasi dan objek tempel ----
+    SampEventKindAnimation,
+    SampEventKindAnimationClear,
+    SampEventKindAttachedObject,
 };
 
 /// Material objek (SetObjectMaterial): ganti tekstur bagian ke-index dengan tekstur dari txd lain.

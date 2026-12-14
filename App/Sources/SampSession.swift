@@ -226,7 +226,7 @@ final class SampSession: ObservableObject {
     private func handle(_ e: SampEventObj) {
         switch e.kind {
         case .joined, .spawnInfo, .setSkin, .playerIn, .playerOut, .remoteSync,
-             .actorShow, .actorHide, .actorPos, .actorAngle:
+             .actorShow, .actorHide, .actorPos, .actorAngle, .animation, .animationClear, .attachedObject:
             PedLive.shared.handle(e)
         default: break
         }
