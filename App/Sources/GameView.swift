@@ -31,7 +31,10 @@ struct GameView: View {
                     ChatBox(lines: settings.chatLines, fontSize: settings.chatFontSize, timestamps: settings.showTimestamps,
                             highlight: settings.chatHighlight ? settings.nickname : "")
                     Spacer(minLength: 8)
-                    HudPanel().scaleEffect(settings.hudScale, anchor: .topTrailing)
+                    VStack(alignment: .trailing, spacing: 8) {
+                        HudPanel().scaleEffect(settings.hudScale, anchor: .topTrailing)
+                        if session.phase == .spawned { ScriptButtonsView().opacity(max(settings.buttonOpacity, 0.8)) }
+                    }
                 }
                 Spacer()
                 if walking3D {

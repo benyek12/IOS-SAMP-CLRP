@@ -6,7 +6,7 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "0.11.0"
+    MARKETING_VERSION: "0.12.0"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   SAMPCLRP:
@@ -17,6 +17,9 @@ targets:
         excludes:
           - "Info.plist"
       - path: Vendor/benyek-net
+      - path: Vendor/lua/src
+        optional: true
+        compilerFlags: ["-DLUA_USE_IOS", "-w"]
     settings:
       base:
         PRODUCT_NAME: SAMPCLRP
@@ -27,7 +30,7 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: App/Bridge/SAMPCLRP-Bridging-Header.h
         CLANG_CXX_LANGUAGE_STANDARD: c++17
         CLANG_CXX_LIBRARY: libc++
-        HEADER_SEARCH_PATHS: "$(SRCROOT)/Vendor/benyek-net $(SRCROOT)/App/Bridge"
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/Vendor/benyek-net $(SRCROOT)/App/Bridge $(SRCROOT)/Vendor/lua/src"
         OTHER_CPLUSPLUSFLAGS: "$(inherited) -Wno-tautological-constant-out-of-range-compare"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_BITCODE: NO

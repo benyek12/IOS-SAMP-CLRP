@@ -63,6 +63,17 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
 
+      - name: Ambil Lua 5.4.7 (lisensi MIT)
+        run: |
+          set -e
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/lua.tgz" https://www.lua.org/ftp/lua-5.4.7.tar.gz
+          shasum -a 256 "$RUNNER_TEMP/lua.tgz"
+          echo "9fbf5e28ef86c69858f6d3d34eccc32e911c1a28b4120ff3e84aaa70cfbf1e30  $RUNNER_TEMP/lua.tgz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/lua.tgz" -C "$RUNNER_TEMP"
+          rm -rf Vendor/lua/src && mkdir -p Vendor/lua && cp -R "$RUNNER_TEMP/lua-5.4.7/src" Vendor/lua/src
+          (cd Vendor/lua/src && rm -f lua.c luac.c linit.c liolib.c loadlib.c ldblib.c Makefile)
+          ls Vendor/lua/src
+
       - name: Buat proyek Xcode
         run: xcodegen generate
 

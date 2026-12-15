@@ -91,6 +91,7 @@ final class SampSession: ObservableObject {
         VehicleLive.shared.reset()
         ObjectLive.shared.reset()
         health = 100; armour = 0; money = 0; wanted = 0
+        setUpLua()
         phase = .connecting
         addChat("{00E5FF}Menyambung ke \(server.title) (\(server.key))...")
         let dl = UserDefaults.standard.object(forKey: "dl_models") as? Bool ?? true
@@ -114,6 +115,7 @@ final class SampSession: ObservableObject {
 
     func disconnect(silent: Bool = false) {
         timer?.invalidate(); timer = nil
+        ScriptStore.shared.end()
         if bridge.running { bridge.stop() }
         if !silent { phase = .idle }
         paused = false
@@ -132,7 +134,64 @@ final class SampSession: ObservableObject {
     func send(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty else { return }
-        bridge.sendChat(t)
+        let lua = ScriptStore.shared.host
+        if t.hasPrefix("/") {
+            if t.lowercased() == "/luareload" {
+                ScriptStore.shared.restart()
+                addChat("{00E5FF}Skrip Lua dimuat ulang (\(ScriptStore.shared.runningCount) aktif).")
+                return
+            }
+            if lua.runLocalCommand(t) { return }
+            var x = t as NSString
+            guard lua.filterSendCommand(&x) else { return }
+            bridge.sendChat(x as String)
+        } else {
+            var x = t as NSString
+            guard lua.filterSendChat(&x) else { return }
+            bridge.sendChat(x as String)
+        }
+    }
+
+    // MARK: skrip Lua
+
+    private func setUpLua() {
+        let h = ScriptStore.shared.host
+        h.addChat = { [weak self] text, rgb in
+            self?.addChat(text, color: (rgb << 8) | 0xFF)
+        }
+        h.sendChat = { [weak self] text in
+            self?.bridge.sendChat(text)
+        }
+        h.dialogResponse = { [weak self] dialogId, button, listItem, input in
+            guard let self else { return }
+            self.bridge.dialogResponse(Int(dialogId), button1: button != 0, listItem: Int(listItem), text: input)
+            if self.dialog?.id == Int(dialogId) { self.dialog = nil }
+        }
+        h.playerName = { id in
+            LabelLive.shared.names[Int(id)]?.0
+        }
+        h.localId = {
+            Int32(PedLive.shared.myId)
+        }
+        h.localPos = { [weak self] in
+            guard let self else { return [] }
+            return [NSNumber(value: self.pos.x), NSNumber(value: self.pos.y), NSNumber(value: self.pos.z), NSNumber(value: self.pos.angle)]
+        }
+        h.localStats = { [weak self] in
+            guard let self else { return [] }
+            return [NSNumber(value: self.health), NSNumber(value: self.armour), NSNumber(value: self.money)]
+        }
+        h.connected = { [weak self] in
+            guard let self else { return false }
+            return self.phase == .joined || self.phase == .spawned
+        }
+        h.gameText = { [weak self] text, ms, style in
+            self?.gameTexts[Int(style)] = GameTextState(text: text, style: Int(style),
+                                                        until: Date().addingTimeInterval(Double(max(500, ms)) / 1000))
+        }
+        ScriptStore.shared.begin()
+        let n = ScriptStore.shared.runningCount
+        if n > 0 { addChat("{00E5FF}\(n) skrip Lua aktif.") }
     }
 
     func respondDialog(button1: Bool, listItem: Int = -1, text: String = "") {
@@ -267,6 +326,7 @@ final class SampSession: ObservableObject {
 
     private func poll() {
         for e in bridge.pollEvents() { handle(e) }
+        ScriptStore.shared.host.tick()
         let newLogs = bridge.pollLogs()
         if !newLogs.isEmpty {
             logs.append(contentsOf: newLogs)
@@ -317,6 +377,7 @@ final class SampSession: ObservableObject {
         case .joined:
             phase = .joined
             addChat("{39E58C}Tersambung ke \(e.text.isEmpty ? server.title : e.text).")
+            ScriptStore.shared.host.joined()
         case .classInfo:
             classSelect = true
         case .forceClass:
@@ -329,6 +390,7 @@ final class SampSession: ObservableObject {
             classSelect = false
             bridge.notifySpawned()
             phase = .spawned
+            ScriptStore.shared.host.spawned()
             if hasPos { bridge.updateFootX(pos.x, y: pos.y, z: pos.z, angle: pos.angle, health: health, armour: armour) }
         case .setPos:
             pos = (e.x, e.y, e.z, pos.angle); hasPos = true
@@ -351,14 +413,26 @@ final class SampSession: ObservableObject {
         case .setTime: hour = e.a; minute = e.b
         case .dialog:
             if e.style < 0 || e.eventId < 0 { dialog = nil; break }
-            dialog = DialogState(id: e.eventId, style: e.style, title: e.title, body: e.text, button1: e.button1, button2: e.button2)
+            var title = e.title as NSString, b1 = e.button1 as NSString, b2 = e.button2 as NSString, body = e.text as NSString
+            var style = e.style
+            guard ScriptStore.shared.host.showDialogId(Int32(e.eventId), style: Int32(style), title: &title,
+                                                       button1: &b1, button2: &b2, text: &body) else { dialog = nil; break }
+            style = e.style
+            dialog = DialogState(id: e.eventId, style: style, title: title as String, body: body as String,
+                                 button1: b1 as String, button2: b2 as String)
         case .dialogHide:
             dialog = nil
         case .chat:
-            addChat(e.text, color: e.color == 0 ? nil : e.color)
+            var rgb: UInt32 = e.color == 0 ? 0xFFFFFF : (e.color >> 8) & 0xFFFFFF
+            var text = e.text as NSString
+            guard ScriptStore.shared.host.serverMessageColor(&rgb, text: &text) else { break }
+            let keep = e.color == 0 && rgb == 0xFFFFFF
+            addChat(text as String, color: keep ? nil : (rgb << 8) | 0xFF)
         case .gameText:
             let ms = max(800, e.a)
-            gameTexts[e.b] = GameTextState(text: e.text, style: e.b, until: Date().addingTimeInterval(Double(ms) / 1000))
+            var text = e.text as NSString
+            guard ScriptStore.shared.host.gameTextStyle(Int32(e.b), time: Int32(ms), text: &text) else { break }
+            gameTexts[e.b] = GameTextState(text: text as String, style: e.b, until: Date().addingTimeInterval(Double(ms) / 1000))
         case .scores:
             scores = e.rows.map { ScoreRow(id: $0.playerId, name: $0.name, color: $0.color, score: $0.score, ping: $0.ping) }
         case .textDrawShow:

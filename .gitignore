@@ -8,3 +8,4 @@ Payload/
 *.mobileprovision
 *.cer
 .DS_Store
+Vendor/lua/src/

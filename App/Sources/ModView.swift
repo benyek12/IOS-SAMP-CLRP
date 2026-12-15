@@ -45,6 +45,7 @@ struct ModView: View {
             VStack(alignment: .leading, spacing: 16) {
                 NeonHero(systemImage: "puzzlepiece.extension.fill", title: "Mod", subtitle: "Berkas server dan paket mod")
                 syncCard
+                ScriptsCard()
                 limitsCard
                 Eyebrow(text: "Katalog mod CLRP")
                 if loading { ProgressView().tint(Neon.cyan).frame(maxWidth: .infinity) }
@@ -109,7 +110,7 @@ struct ModView: View {
     private var limitsCard: some View {
         NeonCard(glow: 0.3) {
             Eyebrow(text: "Beda dengan Android")
-            Text("iOS tidak mengizinkan aplikasi memuat atau menambal kode saat berjalan. Karena itu CLEO dan MonetLoader tidak bisa dipakai di iPhone. Skrip Lua lewat interpreter bawaan direncanakan untuk versi berikutnya.")
+            Text("iOS tidak mengizinkan aplikasi memuat atau menambal kode saat berjalan. Karena itu CLEO dan MonetLoader tidak bisa dipakai di iPhone. Sebagai gantinya, skrip Lua dijalankan oleh interpreter Lua yang ikut di dalam app, dengan perintah yang meniru MoonLoader.")
                 .font(.system(size: 12)).foregroundColor(Neon.textDim)
         }
     }
