@@ -105,6 +105,8 @@ static SampEventKind kindOf(SampEvent::Type t) {
         case T::Ammo: return SampEventKindAmmo;
         case T::BulletHitMe: return SampEventKindBulletHitMe;
         case T::RemoteShot: return SampEventKindRemoteShot;
+        case T::VehicleDamage: return SampEventKindVehicleDamage;
+        case T::VehicleLights: return SampEventKindVehicleLights;
         default: return SampEventKindOther;
     }
 }
@@ -178,6 +180,8 @@ static SampEventKind kindOf(SampEvent::Type t) {
         o.rawType = static_cast<NSInteger>(ev.type);
         o.eventId = ev.id;
         o.weapon = ev.weapon;
+        o.special = ev.special;
+        o.carHp = ev.carHp;
         o.style = ev.style;
         o.a = ev.a;
         o.b = ev.b;
@@ -402,6 +406,10 @@ static SampEventKind kindOf(SampEvent::Type t) {
 
 - (void)sendDeathReason:(NSInteger)reason killer:(NSInteger)killer {
     if (_client) _client->sendDeath(static_cast<uint8_t>(reason), static_cast<uint16_t>(killer < 0 ? 0xFFFF : killer));
+}
+
+- (void)vehicleDestroyed:(NSInteger)vehicleId {
+    if (_client && vehicleId >= 0) _client->vehicleDestroyed(static_cast<int>(vehicleId));
 }
 
 - (void)pickUpPickup:(NSInteger)pickupId {

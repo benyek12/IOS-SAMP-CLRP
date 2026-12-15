@@ -83,6 +83,9 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
     SampEventKindAmmo,
     SampEventKindBulletHitMe,
     SampEventKindRemoteShot,
+    // ---- kendaraan lanjutan ----
+    SampEventKindVehicleDamage,   // a = kendaraan, eventId = panel, style = pintu, b = lampu, color = ban
+    SampEventKindVehicleLights,   // a = kendaraan, b = lampu (0/1/-1), eventId = sirene
 };
 
 /// Material objek (SetObjectMaterial): ganti tekstur bagian ke-index dengan tekstur dari txd lain.
@@ -129,6 +132,8 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
 @property (nonatomic) NSInteger eventId;
 /// RemoteSync jalan kaki: senjata di tangan (-1 = tidak ada data)
 @property (nonatomic) NSInteger weapon;
+@property (nonatomic) NSInteger special;   // jalan kaki: special action; sopir: bit0 sirene
+@property (nonatomic) float carHp;         // sinkron sopir: darah kendaraan (-1 tidak ada)
 @property (nonatomic) NSInteger style;
 @property (nonatomic) NSInteger a;
 @property (nonatomic) NSInteger b;
@@ -215,6 +220,8 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
 /// Naik (OnPlayerEnterVehicle) / turun (OnPlayerExitVehicle).
 - (void)enterVehicle:(NSInteger)vehicleId passenger:(BOOL)passenger;
 - (void)exitVehicle:(NSInteger)vehicleId;
+/// Kendaraan meledak (OnVehicleDeath).
+- (void)vehicleDestroyed:(NSInteger)vehicleId;
 /// OnPlayerPickUpPickup: pemain menyentuh pickup.
 - (void)pickUpPickup:(NSInteger)pickupId;
 /// Senjata di tangan untuk sinkron jalan kaki dan kendaraan.

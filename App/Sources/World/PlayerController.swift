@@ -7,6 +7,9 @@ final class PlayerInput {
     var stick = SIMD2<Float>(0, 0)   // x kanan, y maju; panjang 0...1
     var sprint = false
     var jumpRequested = false
+    var ascend = false      // tombol NAIK saat terbang
+    var descend = false     // tombol TURUN saat terbang
+    var horn = false        // tombol klakson ditahan
 }
 
 /// Hasil gerak satu langkah untuk dikirim ke server.

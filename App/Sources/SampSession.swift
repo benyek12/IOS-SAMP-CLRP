@@ -89,6 +89,14 @@ final class SampSession: ObservableObject {
         let b = bridge
         LabelLive.shared.onPickup = { id in b.pickUpPickup(id) }
         VehicleLive.shared.reset()
+        VehicleLive.shared.onExplode = { [weak self] id, inside in
+            guard let self, self.phase == .spawned else { return }
+            self.bridge.vehicleDestroyed(id)
+            if inside {
+                self.health = 0
+                self.die(killer: 65535, reason: 51)
+            }
+        }
         ObjectLive.shared.reset()
         health = 100; armour = 0; money = 0; wanted = 0
         setUpLua()
@@ -364,7 +372,7 @@ final class SampSession: ObservableObject {
         default: break
         }
         switch e.kind {
-        case .joined, .vehicleIn, .vehicleOut, .vehiclePos, .vehicleAngle, .vehicleHealth, .vehicleParams,
+        case .joined, .vehicleIn, .vehicleOut, .vehiclePos, .vehicleAngle, .vehicleHealth, .vehicleParams, .vehicleLights, .vehicleDamage,
              .putInVehicle, .removeFromVehicle, .remoteSync, .playerOut:
             VehicleLive.shared.handle(e)
         case .objectCreate, .objectDestroy, .objectPos, .objectRot, .objectMove, .objectStop, .objectMaterial, .removeBuilding:
@@ -410,7 +418,7 @@ final class SampSession: ObservableObject {
             if e.b == 1 { money = 0 }
             money += e.a
         case .wanted: wanted = e.a
-        case .setTime: hour = e.a; minute = e.b
+        case .setTime: hour = e.a; minute = e.b; VehicleLive.shared.hour = e.a
         case .dialog:
             if e.style < 0 || e.eventId < 0 { dialog = nil; break }
             var title = e.title as NSString, b1 = e.button1 as NSString, b2 = e.button2 as NSString, body = e.text as NSString

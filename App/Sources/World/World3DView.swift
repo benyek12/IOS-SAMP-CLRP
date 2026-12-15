@@ -200,6 +200,9 @@ struct World3DView: UIViewRepresentable {
             car.start(id: id, seat: seat, car: c, template: renderer.vehicles.template(model: c.model))
             VehicleLive.shared.inside = true
             VehicleLive.shared.near = nil
+            VehicleLive.shared.driving = seat == 0
+            VehicleLive.shared.flying = seat == 0 && car.flies
+            VehicleLive.shared.myLights = nil
             onVehicle?(rpc ? .enter(id: id, passenger: seat != 0) : .seated(id: id, seat: seat))
         }
 
@@ -219,6 +222,11 @@ struct World3DView: UIViewRepresentable {
             car.stop()
             renderer.vehicles.mine = nil
             VehicleLive.shared.inside = false
+            VehicleLive.shared.driving = false
+            VehicleLive.shared.flying = false
+            PlayerInput.shared.horn = false
+            PlayerInput.shared.ascend = false
+            PlayerInput.shared.descend = false
             onVehicle?(sendRpc ? .exit(id: id) : .left)
         }
 

@@ -96,8 +96,14 @@ final class VehicleResources {
 /// Satu model kendaraan yang sudah jadi node SceneKit (dibagi semua kendaraan dengan model sama).
 final class VehicleTemplate {
     struct Paint { let node: String; let material: Int; let slot: Int }
+    struct Light { let node: String; let material: Int; let front: Bool }
     let node: SCNNode
     let paint: [Paint]
+    var lights: [Light] = []
+    /// posisi lampu depan (koordinat model) untuk sorot lampu kendaraan sendiri
+    var headlight = SIMD3<Float>(0, 2, 0.3)
+    /// baling-baling: nama node dan sumbu putarnya
+    var rotors: [(node: String, axis: SIMD3<Float>)] = []
     /// Jarak dari titik pusat kendaraan ke bawah roda.
     let groundOffset: Float
     /// Kursi: 0 sopir, 1 penumpang depan, 2 belakang kiri, 3 belakang kanan (koordinat model).
@@ -112,6 +118,9 @@ final class VehicleTemplate {
 
     var isBike: Bool { type == "bike" || type == "bmx" }
     var isBoat: Bool { type == "boat" }
+    var isHeli: Bool { type == "heli" }
+    var isPlane: Bool { type == "plane" }
+    var flies: Bool { isHeli || isPlane }
 }
 
 extension WorldRenderer {
@@ -128,16 +137,36 @@ extension WorldRenderer {
         let hasDummies = wheelDummies.contains { frames[$0] != nil }
         var wheel: (mesh: ModelMesh, at: SIMD3<Float>)?
 
+        var lightMats: [VehicleTemplate.Light] = []
+        var rotors: [(node: String, axis: SIMD3<Float>)] = []
         for (i, item) in meshes.enumerated() {
+            let low = item.name.lowercased()
             if item.name == "wheel", hasDummies {
                 if wheel == nil { wheel = (item.mesh, frames["wheel"] ?? frames["wheel_rf_dummy"] ?? .zero) }
                 continue
             }
-            guard let built = vehicleGeometry(item.mesh, txd: e.txd) else { continue }
+            // baling-baling: yang "moving" hanya dipakai GTA saat cepat; cukup putar yang "static"
+            if low.hasPrefix("moving_rotor") || low.hasPrefix("moving_prop") { continue }
+            var mesh = item.mesh
+            var pivot: SIMD3<Float>?
+            var axis = SIMD3<Float>(0, 0, 1)
+            if low.hasPrefix("static_rotor") || low.hasPrefix("static_prop") {
+                let at = frames[item.name] ?? .zero
+                pivot = at
+                mesh.positions = mesh.positions.map { $0 - at }
+                if low == "static_rotor2" { axis = SIMD3(1, 0, 0) }
+                else if low.hasPrefix("static_prop") { axis = SIMD3(0, 1, 0) }
+            }
+            guard let built = vehicleGeometry(mesh, txd: e.txd) else { continue }
             let slots = built.1
             let n = SCNNode(geometry: built.0)
             n.name = "p\(i)"
+            if let pivot {
+                n.simdPosition = pivot
+                rotors.append((n.name!, axis))
+            }
             for s in slots { paint.append(.init(node: n.name!, material: s.material, slot: s.slot)) }
+            for l in built.2 { lightMats.append(.init(node: n.name!, material: l.material, front: l.front)) }
             for p in item.mesh.positions {
                 minZ = min(minZ, p.z); minY = min(minY, p.y); maxY = max(maxY, p.y)
             }
@@ -188,12 +217,17 @@ extension WorldRenderer {
                      SIMD3(-abs(b.x), b.y, b.z), SIMD3(abs(b.x), b.y, b.z)]
         }
         let length = maxY > minY ? maxY - minY : 4.5
-        return VehicleTemplate(node: root, paint: paint, groundOffset: -minZ, seats: seats, wheelRadius: radius,
-                               type: e.type, length: length)
+        let t = VehicleTemplate(node: root, paint: paint, groundOffset: -minZ, seats: seats, wheelRadius: radius,
+                                type: e.type, length: length)
+        t.lights = lightMats
+        t.rotors = rotors
+        if let h = frames["headlights"] { t.headlight = SIMD3(0, h.y, h.z) }
+        else if maxY > minY { t.headlight = SIMD3(0, maxY - 0.3, 0.2) }
+        return t
     }
 
     /// Geometri kendaraan (diterangi lampu, bukan warna titik) + daftar materi yang memakai warna cat.
-    private func vehicleGeometry(_ m: ModelMesh, txd: String) -> (SCNGeometry, [(material: Int, slot: Int)])? {
+    private func vehicleGeometry(_ m: ModelMesh, txd: String) -> (SCNGeometry, [(material: Int, slot: Int)], [(material: Int, front: Bool)])? {
         guard !m.positions.isEmpty, !m.parts.isEmpty else { return nil }
         var sources: [SCNGeometrySource] = [SCNGeometrySource(vertices: m.positions.map { SCNVector3($0.x, $0.y, $0.z) })]
         if let n = m.normals, n.count == m.positions.count {
@@ -205,6 +239,7 @@ extension WorldRenderer {
         var elements: [SCNGeometryElement] = []
         var mats: [SCNMaterial] = []
         var slots: [(material: Int, slot: Int)] = []
+        var lightSlots: [(material: Int, front: Bool)] = []
         for part in m.parts {
             elements.append(SCNGeometryElement(indices: part.indices, primitiveType: .triangles))
             var mat = part.material < m.materials.count ? m.materials[part.material] : ModelMesh.Material(texture: nil, color: SIMD4(255, 255, 255, 255))
@@ -217,7 +252,11 @@ extension WorldRenderer {
             else if c.x == 255 && c.y == 0 && c.z == 255 { slot = 2 }
             // warna pengganti lampu (depan/belakang) -> putih
             let lights: [SIMD3<UInt8>] = [SIMD3(255, 175, 0), SIMD3(0, 255, 200), SIMD3(185, 255, 0), SIMD3(255, 60, 0)]
-            if lights.contains(SIMD3(c.x, c.y, c.z)) { mat.color = SIMD4(255, 255, 255, c.w) }
+            if lights.contains(SIMD3(c.x, c.y, c.z)) {
+                mat.color = SIMD4(255, 255, 255, c.w)
+                let front = (c.x == 255 && c.y == 175) || (c.x == 0 && c.y == 255)
+                lightSlots.append((mats.count, front))
+            }
             if slot != 0 { mat.color = SIMD4(255, 255, 255, c.w); slots.append((mats.count, slot)) }
             let sm = material(mat, txd: txd, prelit: false)
             sm.lightingModel = .blinn
@@ -232,6 +271,6 @@ extension WorldRenderer {
         }
         let g = SCNGeometry(sources: sources, elements: elements)
         g.materials = mats
-        return (g, slots)
+        return (g, slots, lightSlots)
     }
 }
