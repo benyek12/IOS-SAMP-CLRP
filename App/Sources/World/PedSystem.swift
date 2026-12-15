@@ -13,6 +13,7 @@ final class PedLive {
         var stamp: CFTimeInterval
         var vehicle = -1
         var seat = 0
+        var weapon = 0
     }
     /// Sama dengan kActorBase di klien C++: id aktor sudah ditambah angka ini.
     static let actorBase = 30000
@@ -29,6 +30,13 @@ final class PedLive {
     private var seq = 0
 
     func reset() { myId = -1; mySkin = 0; remotes = [:]; plays = [:]; attached = [:] }
+
+    /// Animasi tembak/pukul sekali jalan (pemain sendiri = -1).
+    func startShot(_ id: Int, weapon: Int) {
+        let info = WeaponInfo.get(weapon)
+        seq += 1
+        plays[id] = Play(lib: info.animLib, name: info.animName, loop: false, freeze: false, seq: seq)
+    }
 
     func handle(_ e: SampEventObj) {
         let now = CACurrentMediaTime()
@@ -78,7 +86,10 @@ final class PedLive {
             r.vehicle = e.b == 1 ? e.eventId : -1
             r.seat = e.style
             r.stamp = now
+            if e.weapon >= 0 { r.weapon = e.weapon }
             remotes[e.a] = r
+        case .remoteShot:
+            startShot(e.a, weapon: e.b)
         default:
             break
         }
@@ -423,7 +434,13 @@ final class PedSystem {
 
     /// Samakan objek tempel karakter dengan data server.
     private func syncAttach(_ inst: PedInstance, key: Int) {
-        let want = PedLive.shared.attached[key] ?? [:]
+        var want = PedLive.shared.attached[key] ?? [:]
+        // senjata di tangan kanan, sebagai slot tempel khusus
+        let weapon = key == -1 ? WeaponLive.shared.current : (PedLive.shared.remotes[key]?.weapon ?? 0)
+        let wm = WeaponInfo.get(weapon).model
+        if wm > 0 {
+            want[100] = PedLive.Attach(model: wm, bone: 6, off: .zero, rot: .zero, scale: SIMD3(1, 1, 1), seq: -1000 - wm)
+        }
         for (slot, a) in inst.attached where want[slot]?.seq != a.seq {
             a.node.removeFromParentNode()
             inst.attached[slot] = nil

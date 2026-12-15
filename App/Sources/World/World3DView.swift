@@ -12,6 +12,8 @@ struct World3DView: UIViewRepresentable {
     var onMove: (FootMove) -> Void
     var onCar: (CarMove) -> Void = { _ in }
     var onVehicle: (VehicleAction) -> Void = { _ in }
+    var onShot: (ShotInfo) -> Void = { _ in }
+    var onAim: (SIMD3<Float>, SIMD3<Float>) -> Void = { _, _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(world: world) }
 
@@ -36,6 +38,8 @@ struct World3DView: UIViewRepresentable {
         c.onMove = onMove
         c.onCar = onCar
         c.onVehicle = onVehicle
+        c.onShot = onShot
+        c.onAim = onAim
         if let me = live.me {
             if c.seq != live.teleportSeq || !c.placed {
                 c.seq = live.teleportSeq
@@ -71,6 +75,10 @@ struct World3DView: UIViewRepresentable {
         var onMove: ((FootMove) -> Void)?
         var onCar: ((CarMove) -> Void)?
         var onVehicle: ((VehicleAction) -> Void)?
+        var onShot: ((ShotInfo) -> Void)?
+        var onAim: ((SIMD3<Float>, SIMD3<Float>) -> Void)?
+        let shooter = WeaponShooter()
+        private var aimFrames = 0
         let controller = PlayerController()
         let car = CarController()
         var placedOnce = false
@@ -119,7 +127,19 @@ struct World3DView: UIViewRepresentable {
                     renderer.followHeading(car.heading, speed: m.speed, dt: dt)
                     onCar?(m)
                 }
-            } else if let m = controller.step(dt: dt, yaw: renderer.yaw, collision: renderer.collision, inWater: area == 0) {
+            } else if var m = controller.step(dt: dt, yaw: renderer.yaw, collision: renderer.collision, inWater: area == 0) {
+                let ray = renderer.aimRay()
+                let r = shooter.step(dt: dt, me: m.pos, eye: ray.eye, dir: ray.dir, renderer: renderer)
+                if let f = r.face {
+                    controller.face(f)
+                    m.angle = f
+                    m.keys |= 4 | 128   // tombol tembak + bidik untuk server
+                    aimFrames += 1
+                    if aimFrames % 6 == 1 { onAim?(ray.eye, ray.dir) }
+                } else {
+                    aimFrames = 0
+                }
+                if let s = r.shot { onShot?(s) }
                 renderer.setPlayer(x: m.pos.x, y: m.pos.y, z: m.pos.z, angle: m.angle)
                 onMove?(m)
                 speed = simd_length(SIMD2(m.velocity.x, m.velocity.y)) * 50

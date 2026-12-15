@@ -49,6 +49,8 @@ final class SampSession: ObservableObject {
     @Published var scores: [ScoreRow] = []
     @Published var health: Int = 100
     @Published var armour: Int = 0
+    private var dead = false
+    private var spawnPos: (x: Float, y: Float, z: Float, angle: Float)?
     @Published var money: Int = 0
     @Published var wanted: Int = 0
     @Published var hour: Int = 12
@@ -82,6 +84,8 @@ final class SampSession: ObservableObject {
         map.reset()
         PedLive.shared.reset()
         LabelLive.shared.reset()
+        WeaponLive.shared.reset()
+        dead = false
         let b = bridge
         LabelLive.shared.onPickup = { id in b.pickUpPickup(id) }
         VehicleLive.shared.reset()
@@ -172,6 +176,7 @@ final class SampSession: ObservableObject {
         pos = (m.pos.x, m.pos.y, m.pos.z, m.angle); hasPos = true
         lastLocalMove = Date()
         map.setMeLocal(x: m.pos.x, y: m.pos.y, z: m.pos.z, angle: m.angle)
+        bridge.weapon = WeaponLive.shared.current
         bridge.moveFootX(m.pos.x, y: m.pos.y, z: m.pos.z, angle: m.angle, health: health, armour: armour,
                          vx: m.velocity.x, vy: m.velocity.y, vz: m.velocity.z, keys: m.keys, upDown: m.upDown, leftRight: m.leftRight)
     }
@@ -190,6 +195,61 @@ final class SampSession: ObservableObject {
                         qw: q.real, qx: q.imag.x, qy: q.imag.y, qz: q.imag.z,
                         vx: m.velocity.x, vy: m.velocity.y, vz: m.velocity.z, carHealth: m.carHealth,
                         health: health, armour: armour, keys: m.keys, upDown: m.upDown, leftRight: m.leftRight)
+    }
+
+    /// Tembakan/pukulan pemain sendiri dari dunia 3D.
+    func shoot(_ s: ShotInfo) {
+        guard phase == .spawned, !dead else { return }
+        if !s.melee {
+            bridge.shootHitType(s.target >= 0 ? 1 : 0, hitId: s.target,
+                                originX: s.origin.x, y: s.origin.y, z: s.origin.z,
+                                hitX: s.hit.x, y: s.hit.y, z: s.hit.z,
+                                offsetX: s.offset.x, y: s.offset.y, z: s.offset.z, weapon: s.weapon)
+        }
+        if s.target >= 0 && s.damage > 0 {
+            bridge.damagePlayer(s.target, amount: s.damage, weapon: s.weapon, bodypart: 3, taking: false)
+        }
+    }
+
+    /// Arah bidikan (sinkron bidik) selama menembak.
+    func aim(eye: SIMD3<Float>, dir: SIMD3<Float>) {
+        guard phase == .spawned else { return }
+        bridge.aimFrontX(dir.x, y: dir.y, z: dir.z, posX: eye.x, y: eye.y, z: eye.z, aimZ: asin(max(-1, min(1, dir.z))))
+    }
+
+    /// Terkena peluru pemain lain: kurangi pelindung lalu darah, laporkan ke server.
+    private func takeHit(from shooter: Int, weapon: Int) {
+        guard phase == .spawned, !dead else { return }
+        let dmg = WeaponInfo.get(weapon).damage
+        guard dmg > 0 else { return }
+        var left = dmg
+        if armour > 0 {
+            let a = min(Float(armour), left)
+            armour = max(0, armour - Int(a.rounded(.up)))
+            left -= a
+        }
+        health = max(0, health - Int(left.rounded()))
+        bridge.damagePlayer(shooter, amount: dmg, weapon: weapon, bodypart: 3, taking: true)
+        if health <= 0 { die(killer: shooter, reason: weapon) }
+    }
+
+    /// Mati: lapor ke server (OnPlayerDeath), lalu spawn ulang di titik spawn setelah beberapa detik.
+    private func die(killer: Int, reason: Int) {
+        guard !dead else { return }
+        dead = true
+        bridge.sendDeathReason(reason, killer: killer)
+        WeaponLive.shared.reset()
+        addChat("{FF5A5A}Kamu mati. Spawn ulang sebentar lagi...")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self, self.dead, self.phase == .spawned else { return }
+            self.dead = false
+            self.health = 100
+            if let sp = self.spawnPos {
+                self.pos = sp; self.hasPos = true
+                self.map.setMe(x: sp.x, y: sp.y, z: sp.z, angle: sp.angle)
+            }
+            self.bridge.spawnNow()
+        }
     }
 
     /// Naik/turun kendaraan dari dunia 3D.
@@ -226,8 +286,15 @@ final class SampSession: ObservableObject {
     private func handle(_ e: SampEventObj) {
         switch e.kind {
         case .joined, .spawnInfo, .setSkin, .playerIn, .playerOut, .remoteSync,
-             .actorShow, .actorHide, .actorPos, .actorAngle, .animation, .animationClear, .attachedObject:
+             .actorShow, .actorHide, .actorPos, .actorAngle, .animation, .animationClear, .attachedObject, .remoteShot:
             PedLive.shared.handle(e)
+        default: break
+        }
+        switch e.kind {
+        case .weapon, .ammo:
+            WeaponLive.shared.handle(e)
+        case .bulletHitMe:
+            takeHit(from: e.a, weapon: e.b)
         default: break
         }
         switch e.kind {
@@ -255,6 +322,7 @@ final class SampSession: ObservableObject {
         case .forceClass:
             classSelect = true
         case .spawnInfo:
+            spawnPos = (e.x, e.y, e.z, e.angle)
             pos = (e.x, e.y, e.z, e.angle); hasPos = true
             map.setMe(x: e.x, y: e.y, z: e.z, angle: e.angle)
         case .spawn:
@@ -271,7 +339,9 @@ final class SampSession: ObservableObject {
         case .setInterior, .checkpoint, .raceCheckpoint, .mapIcon, .mapIconRemove, .gangZone,
              .playerIn, .playerOut, .remoteSync, .markers, .playerInfo:
             map.handle(e)
-        case .setHealth: health = Int(e.value.rounded())
+        case .setHealth:
+            health = Int(e.value.rounded())
+            if health <= 0 && phase == .spawned { die(killer: -1, reason: 255) }
         case .setArmour: armour = Int(e.value.rounded())
         case .money:
             // a = jumlah yang ditambahkan, b = 1 kalau uang direset dulu

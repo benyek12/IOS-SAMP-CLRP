@@ -209,6 +209,14 @@ final class WorldRenderer {
         cameraNode.look(at: Self.toScene(focus), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
     }
 
+    /// Garis bidik: dari kamera lurus ke tengah layar (koordinat GTA).
+    func aimRay() -> (eye: SIMD3<Float>, dir: SIMD3<Float>) {
+        let cp = cos(pitch), sp = sin(pitch)
+        let back = SIMD3<Float>(cos(yaw) * cp, sin(yaw) * cp, sp)
+        let focus = target + SIMD3(0, 0, 0.8)
+        return (focus + back * distance, -back)
+    }
+
     static func toScene(_ g: SIMD3<Float>) -> SCNVector3 { SCNVector3(g.x, g.z, -g.y) }
 
     // MARK: streaming

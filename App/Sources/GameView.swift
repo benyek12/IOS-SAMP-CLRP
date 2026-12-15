@@ -17,7 +17,9 @@ struct GameView: View {
                 World3DView(live: session.map, hour: session.hour, world: data,
                             onMove: { session.moveLocal($0) },
                             onCar: { session.moveCar($0) },
-                            onVehicle: { session.vehicleAction($0) }).ignoresSafeArea()
+                            onVehicle: { session.vehicleAction($0) },
+                            onShot: { session.shoot($0) },
+                            onAim: { session.aim(eye: $0, dir: $1) }).ignoresSafeArea()
             } else {
                 PageBackground()
             }
@@ -42,6 +44,7 @@ struct GameView: View {
                                     .onTapGesture { showMap = true }
                             }
                             VehicleButtons().opacity(max(settings.buttonOpacity, 0.85))
+                            WeaponButtons().opacity(settings.buttonOpacity)
                             MoveButtons().opacity(settings.buttonOpacity)
                         }
                     }

@@ -34,6 +34,9 @@ final class PlayerController {
     let hipHeight: Float = 1.0
     let radius: Float = 0.35
 
+    /// Hadapkan pemain ke arah bidikan (derajat GTA).
+    func face(_ a: Float) { angle = a }
+
     func teleport(_ p: SIMD3<Float>, angle a: Float) {
         pos = p
         angle = a

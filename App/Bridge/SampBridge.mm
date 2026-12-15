@@ -101,6 +101,10 @@ static SampEventKind kindOf(SampEvent::Type t) {
         case T::Animation: return SampEventKindAnimation;
         case T::AnimationClear: return SampEventKindAnimationClear;
         case T::AttachedObject: return SampEventKindAttachedObject;
+        case T::Weapon: return SampEventKindWeapon;
+        case T::Ammo: return SampEventKindAmmo;
+        case T::BulletHitMe: return SampEventKindBulletHitMe;
+        case T::RemoteShot: return SampEventKindRemoteShot;
         default: return SampEventKindOther;
     }
 }
@@ -173,6 +177,7 @@ static SampEventKind kindOf(SampEvent::Type t) {
         o.kind = kindOf(ev.type);
         o.rawType = static_cast<NSInteger>(ev.type);
         o.eventId = ev.id;
+        o.weapon = ev.weapon;
         o.style = ev.style;
         o.a = ev.a;
         o.b = ev.b;
@@ -322,6 +327,7 @@ static SampEventKind kindOf(SampEvent::Type t) {
     s.quat[3] = -std::sin(rad / 2.0f);  // SA-MP memakai konjugat rotasi (lihat headingFromQuat)
     s.health = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, health)));
     s.armour = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, armour)));
+    s.weapon = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(46, _weapon)));
     _client->updateFoot(s);
 }
 
@@ -341,6 +347,7 @@ static SampEventKind kindOf(SampEvent::Type t) {
     s.leftRight = static_cast<uint16_t>(static_cast<int16_t>(leftRight));
     s.health = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, health)));
     s.armour = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, armour)));
+    s.weapon = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(46, _weapon)));
     _client->updateFoot(s);
 }
 
@@ -365,6 +372,7 @@ static SampEventKind kindOf(SampEvent::Type t) {
     s.leftRight = static_cast<uint16_t>(static_cast<int16_t>(leftRight));
     s.health = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, health)));
     s.armour = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(255, armour)));
+    s.weapon = static_cast<uint8_t>(std::max<NSInteger>(0, std::min<NSInteger>(46, _weapon)));
     _client->updateCar(s);
 }
 
@@ -374,6 +382,26 @@ static SampEventKind kindOf(SampEvent::Type t) {
 
 - (void)exitVehicle:(NSInteger)vehicleId {
     if (_client && vehicleId >= 0) _client->exitVehicle(static_cast<uint16_t>(vehicleId));
+}
+
+- (void)shootHitType:(NSInteger)hitType hitId:(NSInteger)hitId
+             originX:(float)ox y:(float)oy z:(float)oz hitX:(float)hx y:(float)hy z:(float)hz
+             offsetX:(float)fx y:(float)fy z:(float)fz weapon:(NSInteger)weapon {
+    if (!_client) return;
+    _client->sendBulletSync(static_cast<uint8_t>(hitType), static_cast<uint16_t>(hitId < 0 ? 0xFFFF : hitId),
+                            {ox, oy, oz}, {hx, hy, hz}, {fx, fy, fz}, static_cast<uint8_t>(weapon));
+}
+
+- (void)damagePlayer:(NSInteger)playerId amount:(float)amount weapon:(NSInteger)weapon bodypart:(NSInteger)bodypart taking:(BOOL)taking {
+    if (_client) _client->giveTakeDamage(taking, static_cast<int>(playerId), amount, static_cast<int>(weapon), static_cast<int>(bodypart));
+}
+
+- (void)aimFrontX:(float)fx y:(float)fy z:(float)fz posX:(float)px y:(float)py z:(float)pz aimZ:(float)aimZ {
+    if (_client) _client->sendAimSync(53, {fx, fy, fz}, {px, py, pz}, aimZ, 0);
+}
+
+- (void)sendDeathReason:(NSInteger)reason killer:(NSInteger)killer {
+    if (_client) _client->sendDeath(static_cast<uint8_t>(reason), static_cast<uint16_t>(killer < 0 ? 0xFFFF : killer));
 }
 
 - (void)pickUpPickup:(NSInteger)pickupId {

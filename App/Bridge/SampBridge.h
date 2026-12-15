@@ -78,6 +78,11 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
     SampEventKindAnimation,
     SampEventKindAnimationClear,
     SampEventKindAttachedObject,
+    // ---- senjata ----
+    SampEventKindWeapon,
+    SampEventKindAmmo,
+    SampEventKindBulletHitMe,
+    SampEventKindRemoteShot,
 };
 
 /// Material objek (SetObjectMaterial): ganti tekstur bagian ke-index dengan tekstur dari txd lain.
@@ -122,6 +127,8 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
 @property (nonatomic) SampEventKind kind;
 @property (nonatomic) NSInteger rawType;
 @property (nonatomic) NSInteger eventId;
+/// RemoteSync jalan kaki: senjata di tangan (-1 = tidak ada data)
+@property (nonatomic) NSInteger weapon;
 @property (nonatomic) NSInteger style;
 @property (nonatomic) NSInteger a;
 @property (nonatomic) NSInteger b;
@@ -210,6 +217,18 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
 - (void)exitVehicle:(NSInteger)vehicleId;
 /// OnPlayerPickUpPickup: pemain menyentuh pickup.
 - (void)pickUpPickup:(NSInteger)pickupId;
+/// Senjata di tangan untuk sinkron jalan kaki dan kendaraan.
+@property (nonatomic) NSInteger weapon;
+/// Sinkron tembakan: hitType 0 tidak kena, 1 pemain. offset = titik kena relatif ke pemain yang kena.
+- (void)shootHitType:(NSInteger)hitType hitId:(NSInteger)hitId
+             originX:(float)ox y:(float)oy z:(float)oz hitX:(float)hx y:(float)hy z:(float)hz
+             offsetX:(float)fx y:(float)fy z:(float)fz weapon:(NSInteger)weapon;
+/// OnPlayerGiveDamage / OnPlayerTakeDamage.
+- (void)damagePlayer:(NSInteger)playerId amount:(float)amount weapon:(NSInteger)weapon bodypart:(NSInteger)bodypart taking:(BOOL)taking;
+/// Arah bidikan kamera (sinkron bidik).
+- (void)aimFrontX:(float)fx y:(float)fy z:(float)fz posX:(float)px y:(float)py z:(float)pz aimZ:(float)aimZ;
+/// OnPlayerDeath.
+- (void)sendDeathReason:(NSInteger)reason killer:(NSInteger)killer;
 /// Dimasukkan/dikeluarkan server (PutPlayerInVehicle / RemovePlayerFromVehicle): ganti jenis sinkron tanpa RPC.
 /// seat < 0 = kembali jalan kaki.
 - (void)setInVehicle:(NSInteger)vehicleId seat:(NSInteger)seat;
