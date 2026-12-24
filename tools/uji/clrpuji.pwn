@@ -290,6 +290,9 @@ public OnPlayerCommandText(playerid, cmdtext[])
 		SelectTextDraw(playerid, 0x00E5FFFF);
 		return 1;
 	}
+	if (!strcmp(cmdtext, "/radio")) return PlayAudioStreamForPlayer(playerid, "http://127.0.0.1:8088/radio.aac");
+	if (!strcmp(cmdtext, "/lagu")) return PlayAudioStreamForPlayer(playerid, "http://127.0.0.1:8088/lagu.m4a");
+	if (!strcmp(cmdtext, "/diam")) return StopAudioStreamForPlayer(playerid);
 	if (!strcmp(cmdtext, "/beku")) { TogglePlayerControllable(playerid, false); SetTimerEx("Cair", 4000, false, "i", playerid); return 1; }
 	return 0;
 }

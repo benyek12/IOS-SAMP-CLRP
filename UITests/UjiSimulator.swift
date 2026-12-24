@@ -227,7 +227,17 @@ final class UjiSimulator: XCTestCase {
         ketuk(tombol("Masuk"), "masuk")
         for i in 1...(fotoAwal ? 6 : 1) { jeda(0.6); if fotoAwal { foto("muat_\(i)") } }
         if tombol("Main tanpa kota").exists { ketuk(tombol("Main tanpa kota"), "main tanpa kota") }
+        return login(fotoAwal: fotoAwal)
+    }
 
+    /// Lewat tombol besar di Beranda, seperti pemain CLRP. Alamat server resmi sudah dialihkan ke server tes.
+    private func masukDariBeranda() -> Bool {
+        ketuk(tombol("Main sekarang"), "main sekarang"); jeda(1.5)
+        if tombol("Main tanpa kota").exists { ketuk(tombol("Main tanpa kota"), "main tanpa kota") }
+        return login(fotoAwal: false)
+    }
+
+    private func login(fotoAwal: Bool) -> Bool {
         let sandi = app.secureTextFields.firstMatch
         guard ada(sandi, "dialog login", 40) else { return false }
         jeda(1.5)
@@ -278,13 +288,14 @@ final class UjiSimulator: XCTestCase {
         if tombol("Tutup").exists { ketuk(tombol("Tutup"), "tutup pilihan") }
 
         chat("/malam"); jeda(1.5); foto("malam"); chat("/siang")
+        chat("/radio"); jeda(6); chat("/diam"); chat("/lagu"); jeda(4); chat("/diam")
         chat("/nonton"); jeda(3); foto("nonton_1"); jeda(3); foto("nonton_2")
         ada(app.descendants(matching: .any)["Joystick gerak"].firstMatch, "kembali dari menonton", 20); jeda(1); foto("nonton_selesai")
     }
 
     func test4_Kendaraan() {
         buka()
-        guard masukServer(fotoAwal: false) else { return }
+        guard masukDariBeranda() else { return }
         jeda(4)
         if ada(tombol("Naik dan menyetir"), "tombol naik", 6, wajib: false) { foto("dekat_mobil") }
         chat("/mobil")

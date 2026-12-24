@@ -12,10 +12,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: uji-simulator-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   server:
     runs-on: ubuntu-24.04
@@ -50,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        hp: ["iPhone 16 Pro"]
+        hp: ["iPhone 16 Pro", "iPhone SE (3rd generation)", "iPad (A16)"]
     env:
       HASIL: ${{ github.workspace }}/hasil
     steps:
@@ -67,6 +63,7 @@ jobs:
           import json, os, sys
           d = json.load(sys.stdin)["devices"]
           p = [(k, x["udid"]) for k, v in d.items() if "iOS-18" in k for x in v if x["name"] == os.environ["HP"]]
+          print({k: [x["name"] for x in v] for k, v in d.items() if v}, file=sys.stderr)
           print(sorted(p)[-1][1])')
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
@@ -92,6 +89,13 @@ jobs:
           sudo ifconfig lo0 alias 31.58.143.45 netmask 255.255.255.255
           bash tools/uji/jalankan-server.sh image "$HASIL/server.log"
           python3 tools/uji/cek.py 31.58.143.45 7777
+          # radio tiruan untuk PlayAudioStreamForPlayer
+          python3 -c 'import math, struct, sys, wave
+          w = wave.open(sys.argv[1], "wb"); w.setparams((1, 2, 44100, 0, "NONE", ""))
+          w.writeframes(b"".join(struct.pack("<h", int(6000 * math.sin(2 * math.pi * (330 + 110 * (i // 22050 % 4)) * i / 44100))) for i in range(441000)))' "$RUNNER_TEMP/nada.wav"
+          afconvert -f adts -d aac "$RUNNER_TEMP/nada.wav" "$RUNNER_TEMP/radio.aac"
+          afconvert -f m4af -d aac "$RUNNER_TEMP/nada.wav" "$RUNNER_TEMP/lagu.m4a"
+          nohup python3 tools/uji/radio.py 8088 "$RUNNER_TEMP/radio.aac" "$RUNNER_TEMP/lagu.m4a" "$HASIL/radio.log" > /dev/null 2>&1 &
       - name: Build untuk simulator
         run: |
           xcodebuild build-for-testing -project SAMPCLRP.xcodeproj -scheme Uji -configuration Release \
@@ -104,11 +108,14 @@ jobs:
           for k in DidShowContinuousPathIntroduction DidShowGestureKeyboardIntroduction; do xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences $k -bool true; done
           for k in KeyboardAutocorrection KeyboardPrediction KeyboardShowPredictionBar KeyboardCapsLock; do xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences $k -bool false; done
           ( while true; do xcrun simctl io "$UDID" screenshot --type=jpeg "$HASIL/waktu/$(date +%H%M%S).jpg" > /dev/null 2>&1; sleep 2; done ) & POTRET=$!
+          # memori dan CPU aplikasi; di simulator tekstur GPU dipegang proses MTLSimDriverHost
+          ( while true; do for p in SAMPCLRP MTLSimDriverHost; do for i in $(pgrep -f "$p"); do
+              echo "$(date +%H:%M:%S) $p $(ps -o rss=,%cpu= -p $i) $(footprint -p $i 2>/dev/null | grep -m1 -oE 'Footprint: [0-9.]+ [KMG]B')"; done; done >> "$HASIL/memori.txt"; sleep 8; done ) & UKUR=$!
           set +e
           TEST_RUNNER_UJI_KELUAR="$HASIL/foto" xcodebuild test-without-building -project SAMPCLRP.xcodeproj -scheme Uji -configuration Release \
             -destination "id=$UDID" -derivedDataPath build -resultBundlePath "$RUNNER_TEMP/hasil.xcresult" > "$HASIL/uji.log" 2>&1
           KODE=$?
-          kill $POTRET
+          kill $POTRET $UKUR
           grep -E "^UJI|error:|Test Case .*(passed|failed)|Executed" "$HASIL/uji.log" | grep -v " foto \| ketuk " | tail -150
           exit $KODE
       - name: Kumpulkan catatan

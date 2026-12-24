@@ -27,7 +27,10 @@ final class WorldRenderer {
     private var lodNodes: [Int32: SCNNode] = [:]
     private var buildingLods = Set<Int32>()
     private var lodChildCells: [Int32: [Int64]] = [:]
+    /// Pusat saat daftar sel terakhir dihitung; 1e9 = hitung ulang di tick berikutnya.
     private var lastCenter = SIMD2<Float>(1e9, 1e9)
+    /// Pusat kota yang sedang dimuat.
+    private var pusat = SIMD2<Float>(1480, -1720)
     private var lastArea: Int32 = -1
     private var player = SCNNode()
     private var others: [Int: SCNNode] = [:]
@@ -69,15 +72,20 @@ final class WorldRenderer {
     private var texCache: [String: Any] = [:]
     private let useBC: Bool
 
-    let hdRadius: Float = 260
-    let lodRadius: Float = 1500
+    private var hdRadius: Float = 260
+    private var lodRadius: Float = 1500
+    private var pengamatMemori: NSObjectProtocol?
 
     init(world: WorldData, device: MTLDevice?) {
         self.world = world
         self.device = device
         self.commandQueue = device?.makeCommandQueue()
         self.collision = WorldCollision(world: world, cols: world.cols)
+        #if targetEnvironment(simulator)
+        useBC = false   // GPU Mac bisa membaca BC, GPU iPhone tidak: simulator dibuat memakai jalur yang sama dengan iPhone
+        #else
         if #available(iOS 16.4, *), let device { useBC = device.supportsBCTextureCompression } else { useBC = false }
+        #endif
 
         root.eulerAngles.x = -.pi / 2
         scene.rootNode.addChildNode(root)
@@ -121,6 +129,22 @@ final class WorldRenderer {
             if lodChildCells[inst.lod]?.contains(key) != true { lodChildCells[inst.lod, default: []].append(key) }
         }
         setHour(12)
+        pengamatMemori = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil,
+                                                                queue: .main) { [weak self] _ in self?.hematMemori() }
+    }
+
+    deinit { if let o = pengamatMemori { NotificationCenter.default.removeObserver(o) } }
+
+    /// Memori HP hampir habis: lepas model dan tekstur yang tidak tampil lalu pendekkan jarak pandang,
+    /// supaya aplikasi tidak ditutup iOS.
+    private func hematMemori() {
+        hdRadius = max(160, hdRadius - 50)
+        lodRadius = max(700, lodRadius - 400)
+        lastCenter = SIMD2(1e9, 1e9)
+        queue.async { [weak self] in
+            self?.modelCache.removeAll()
+            self?.texCache.removeAll()
+        }
     }
 
     // MARK: input dari game
@@ -245,6 +269,7 @@ final class WorldRenderer {
         let c = SIMD2(v.x, v.y)
         guard simd_distance(c, lastCenter) > 15 || area != lastArea else { return }
         lastCenter = c
+        pusat = c
         if area != lastArea {
             for (_, n) in loadedCells { n.removeFromParentNode() }
             for (_, n) in lodNodes { n.removeFromParentNode() }
@@ -320,7 +345,7 @@ final class WorldRenderer {
             DispatchQueue.main.async {
                 self.buildingCells.remove(key)
                 guard area == self.lastArea, self.loadedCells[key] == nil, rem.count == self.removals.count else { return }
-                if self.dist(key, self.lastCenter) > self.hdRadius + self.world.index.cellSize * 1.6 { return }
+                if self.dist(key, self.pusat) > self.hdRadius + self.world.index.cellSize * 1.6 { return }
                 self.root.addChildNode(flat)
                 self.loadedCells[key] = flat
                 // LOD yang anak-anaknya sudah tampil disembunyikan
