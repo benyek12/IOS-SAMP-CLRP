@@ -226,7 +226,7 @@ struct MemoriesCard: View {
             if it.kind == "video" { openURL(it.url) } else { buka() }
         } label: {
             Neon.inner
-                .overlay(AsyncImage(url: it.thumb) { img in img.resizable().scaledToFill() } placeholder: { Color.clear })
+                .overlay(AsyncImage(url: it.thumb) { img in img.resizable().scaledToFill().allowsHitTesting(false) } placeholder: { Color.clear })
                 .overlay(alignment: .bottom) {
                     if !it.title.isEmpty {
                         Text(it.title).font(.system(size: 11, weight: .semibold)).foregroundColor(.white).lineLimit(1)

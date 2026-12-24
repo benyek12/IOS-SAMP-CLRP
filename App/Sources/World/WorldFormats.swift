@@ -927,7 +927,12 @@ struct WorldModel {
     let name: String
     let txd: String
     let drawDist: Float
-    var isLOD: Bool { name.hasPrefix("lod") }
+    /// Versi jauh yang kasar: tampil hanya selama gedung aslinya belum dimuat, tanpa tabrakan.
+    var isLOD: Bool
+    init(name: String, txd: String, drawDist: Float) {
+        self.name = name; self.txd = txd; self.drawDist = drawDist
+        isLOD = name.hasPrefix("lod") || (drawDist >= 300 && name.contains("lod"))
+    }
 }
 
 struct WorldInstance {
@@ -1053,6 +1058,9 @@ final class WorldIndex {
         for inst in instances where inst.lod >= 0 && Int(inst.lod) < instances.count {
             let dd = min(models[inst.model]?.drawDist ?? 150, 300)
             childRange[Int(inst.lod)] = max(childRange[Int(inst.lod)], dd)
+            // tidak semua nama versi jauh memuat "lod"
+            let jauh = instances[Int(inst.lod)].model
+            if let m = models[jauh], !m.isLOD, m.drawDist >= 300 { models[jauh]?.isLOD = true }
         }
         cells.removeAll()
         for (i, inst) in instances.enumerated() {

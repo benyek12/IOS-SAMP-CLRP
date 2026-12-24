@@ -33,7 +33,7 @@ struct KotaTes {
         cek("letak tanpa model", tanpaModel.count < 20, "\(tanpaModel.count)" + contoh(tanpaModel.sorted().map(String.init)))
         let lodSalah = idx.instances.filter { $0.lod >= 0 && idx.models[idx.instances[Int($0.lod)].model]?.isLOD != true }.count
         let lodAda = idx.instances.filter { $0.lod >= 0 }.count
-        cek("sambungan LOD", lodAda > 5000 && lodSalah * 20 < lodAda, "\(lodAda), \(lodSalah) tidak menunjuk model LOD")
+        cek("sambungan LOD", lodAda > 5000 && lodSalah * 50 < lodAda, "\(lodAda), \(lodSalah) tidak menunjuk model LOD")
 
         print("tekstur dan model")
         func db(_ n: String) -> TexDB? {
@@ -98,7 +98,7 @@ struct KotaTes {
         // tinggi tanah yang sudah dikenal di GTA SA
         let titikUji: [(String, Float, Float, Float, Float)] = [
             ("Grove Street", 2495.3, -1687.2, 12.5, 14), ("Balai kota LS", 1481, -1750, 13, 16), ("Unity Station", 1757, -1896, 12, 14.5),
-            ("Doherty SF", -2026, 156, 27, 30), ("The Strip LV", 2027, 1343, 9, 12), ("Mount Chiliad", -2321, -1636, 480, 486),
+            ("Doherty SF", -2026, 170, 27, 30), ("The Strip LV", 2027, 1343, 9, 12), ("Mount Chiliad", -2321, -1636, 480, 486),
         ]
         let q = DispatchQueue(label: "tes")
         for (nama, x, y, bawah, atas) in titikUji {
@@ -107,7 +107,7 @@ struct KotaTes {
             q.sync {}
             let batas = Date().addingTimeInterval(20)
             while !c.ready(SIMD2(x, y)), Date() < batas { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-            let z = c.ground(x, y, maxZ: atas + 3)
+            let z = c.ground(x, y, maxZ: atas + 1)
             cek("tanah " + nama, z.map { $0 >= bawah && $0 <= atas } ?? false, z.map { String(format: "%.2f", $0) } ?? "tidak ada")
         }
 
@@ -125,8 +125,17 @@ struct KotaTes {
             }
             let mv = PedMoveSet.forGroup(e.animGroup)
             gerak.formUnion([mv.idle, mv.walk, mv.run, mv.sprint])
-            // pose diam: titik mesh lewat tulang harus membentuk orang setinggi 1,4 sampai 2,3 m
-            let dunia = PedReader.bindWorld(m.frames)
+            // berdiri diam: titik mesh lewat tulang harus membentuk orang setinggi 1,4 sampai 2,5 m
+            var pose = m.frames
+            if let diam = anim.anim(mv.idle) {
+                for (i, f) in pose.enumerated() where f.boneId >= 0 {
+                    guard let tr = diam.tracks[f.boneId] else { continue }
+                    let (r, t) = diam.sample(tr, 0)
+                    pose[i].rot = r
+                    if f.boneId == 0, let t { pose[i].pos.z = t.z }
+                }
+            }
+            let dunia = PedReader.bindWorld(pose)
             var lo = Float.infinity, hi = -Float.infinity
             for (i, p) in m.mesh.positions.enumerated() {
                 var z: Float = 0

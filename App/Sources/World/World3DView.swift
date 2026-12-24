@@ -49,7 +49,8 @@ struct World3DView: UIViewRepresentable {
                 c.controller.teleport(SIMD3(me.x, me.y, me.z), angle: me.angle)
                 // SetPlayerPos saat di kendaraan = dikeluarkan dari kendaraan oleh server (seperti GTA)
                 if c.car.active && c.placedOnce && simd_distance(SIMD3(me.x, me.y, me.z), c.car.pos) > 3 {
-                    c.leaveCar(sendRpc: false, keepPos: true)
+                    // sesudah pembaruan tampilan ini selesai: turun dari kendaraan mengubah data yang sedang dibaca SwiftUI
+                    DispatchQueue.main.async { [weak c] in c?.leaveCar(sendRpc: false, keepPos: true) }
                 }
                 c.placedOnce = true
             }

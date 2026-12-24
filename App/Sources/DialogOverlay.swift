@@ -38,16 +38,13 @@ struct DialogOverlay: View {
                 VStack(alignment: .leading, spacing: sempit ? 6 : 10) {
                     kepala(sempit)
                     if isList { list(lebar - 44, ruang) } else { message(sempit, ruang) }
-                    if isian {
-                        if sempit {
-                            HStack(spacing: 8) { kolomIsian; tombol(38).frame(width: lebar * 0.42) }
-                        } else {
-                            kolomIsian
-                            tombol(46)
-                        }
-                    } else {
-                        tombol(sempit ? 38 : 46)
+                    // kolom isian harus tetap di tempat yang sama di kedua ukuran: kalau dibuat ulang saat papan
+                    // ketik muncul, SwiftUI melepas fokusnya dan papan ketik langsung tertutup lagi
+                    HStack(spacing: 8) {
+                        if isian { kolomIsian }
+                        if !isian || sempit { tombol(sempit ? 38 : 46).frame(width: isian ? lebar * 0.42 : nil) }
                     }
+                    if isian && !sempit { tombol(46) }
                 }
                 .padding(.leading, 22).padding(.trailing, 18).padding(.vertical, sempit ? 8 : 14)
                 .frame(width: lebar)

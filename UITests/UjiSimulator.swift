@@ -68,8 +68,15 @@ final class UjiSimulator: XCTestCase {
     @discardableResult
     private func ketuk(_ e: XCUIElement, _ judul: String, _ detik: TimeInterval = 8, wajib: Bool = true) -> Bool {
         guard ada(e, judul, detik, wajib: wajib) else { return false }
-        catat("ketuk \(judul) \(e.frame)")
-        if e.isHittable { e.tap() } else { catat("tertutup: \(judul)"); titik(e.frame.midX, e.frame.midY).tap() }
+        // tombol yang menghilang di antara dicari dan ditekan bukan kegagalan
+        guard var f = (try? e.snapshot())?.frame else { catat("sudah hilang: \(judul)"); return false }
+        if f.maxY > ukuran.height - 80, tombol("Pengaturan").exists, tombol("Mod").exists, !["Beranda", "Server", "Mod", "Pengaturan"].contains(e.label) {
+            // tertutup bilah tab di bawah: gulir dulu seperti pemain
+            geser(0.5, 0.62, 0.5, 0.42, tahan: 0.1); jeda(0.5)
+            f = (try? e.snapshot())?.frame ?? f
+        }
+        catat("ketuk \(judul) \(f)")
+        if e.exists && e.isHittable { e.tap() } else { catat("tertutup: \(judul)"); titik(f.midX, f.midY).tap() }
         return true
     }
 
@@ -245,7 +252,11 @@ final class UjiSimulator: XCTestCase {
 
     private func login(fotoAwal: Bool) -> Bool {
         let sandi = app.secureTextFields.firstMatch
-        guard ada(sandi, "dialog login", 40) else { return false }
+        // sesudah aplikasi ditutup paksa, server masih menganggap nama ini online sebentar
+        for _ in 0..<12 where !sandi.waitForExistence(timeout: 5) {
+            if tombol("Sambung lagi").exists { catat("nama masih online, sambung lagi"); jeda(4); ketuk(tombol("Sambung lagi"), "sambung lagi", wajib: false) }
+        }
+        guard ada(sandi, "dialog login", 5) else { return false }
         jeda(1.5)
         if fotoAwal {
             foto("login")
@@ -360,7 +371,7 @@ final class UjiSimulator: XCTestCase {
         ketuk(tombol("Menu jeda"), "menu jeda"); jeda(1)
         ketuk(tombol("Keluar dari game"), "keluar"); jeda(1); foto("tanya_keluar")
         ketuk(tombol("Keluar"), "ya keluar"); jeda(2.5); foto("kembali_launcher")
-        ada(tombol("Main sekarang"), "beranda sesudah main", 8)
+        ada(tombol("Beranda"), "launcher sesudah main", 8)
     }
 
     // MARK: 4. HP dalam game

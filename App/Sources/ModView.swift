@@ -112,6 +112,7 @@ struct ModView: View {
                     .frame(width: 84, height: 74)
                     .clipShape(Miring(k: 10))
                     .overlay(Miring(k: 10).stroke(Komik.tinta, lineWidth: 2))
+                    .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(e.name).font(BenyekFont.condensed(19)).foregroundColor(Neon.text).lineLimit(2)

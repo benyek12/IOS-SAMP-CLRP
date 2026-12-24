@@ -324,6 +324,7 @@ struct KepalaKomik: View {
                         .frame(width: g.size.width, height: g.size.height, alignment: .top)
                         .clipped()
                         .colorMultiply(Color(hex: 0xB4B4C4))
+                        .allowsHitTesting(false)
                 } else {
                     Sinar()
                 }

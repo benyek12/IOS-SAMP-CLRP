@@ -308,6 +308,7 @@ private struct LayarUtama: View {
             ZStack {
                 Image("k_latar").resizable().scaledToFill()
                     .frame(width: g.size.width, height: g.size.height, alignment: .leading).clipped()
+                    .allowsHitTesting(false)   // bagian yang terpotong tetap menangkap sentuhan, termasuk di atas tombol daya
                 LinearGradient(colors: [Color(hex: 0x0A0F24, alpha: 0.25), Color(hex: 0x0A0F24, alpha: 0.85)], startPoint: .top, endPoint: .bottom)
                 VStack(spacing: 0) {
                     TimelineView(.periodic(from: .now, by: 5)) { c in

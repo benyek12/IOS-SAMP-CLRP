@@ -35,7 +35,7 @@ struct HomeView: View {
                         AnnouncementBar(items: announce.items) { showNews = true }
                         HStack(spacing: 10) {
                             PanelDuo(judul: "Berita", bentuk: .kiri, aksi: { showNews = true }) { _ in
-                                Image("k_p_timecyc").resizable().scaledToFill()
+                                Image("k_p_timecyc").resizable().scaledToFill().allowsHitTesting(false)
                             }
                             PanelDuo(judul: "Tim CLRP", bentuk: .kanan, aksi: bukaTim) { _ in
                                 Sinar()
