@@ -169,6 +169,7 @@ struct GameView: View {
                         if radar && !mengetik {
                             RadarView(live: session.map, diameter: 100 * s)
                                 .onTapGesture { peta = true }
+                                .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("Radar, ketuk untuk membuka peta")
                                 .accessibilityAddTraits(.isButton)
                                 .padding(.top, 8)

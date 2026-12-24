@@ -31,6 +31,7 @@ struct JoystickView: View {
             PlayerInput.shared.stick = v.map { SIMD2(Float($0.width / r), Float(-$0.height / r)) } ?? .zero
         }
         .onDisappear { PlayerInput.shared.stick = .zero }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Joystick gerak")
     }
 }

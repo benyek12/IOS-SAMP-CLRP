@@ -260,7 +260,8 @@ final class UjiSimulator: XCTestCase {
         ketuk(karakter, "Zayn_Benyek"); ketuk(tombol("Pilih"), "pilih"); jeda(1.2)
         if fotoAwal { foto("aturan") }
         ketuk(tombol("Setuju"), "setuju")
-        return ada(app.descendants(matching: .any)["Joystick gerak"].firstMatch, "spawn", 25)
+        ada(app.descendants(matching: .any)["Joystick gerak"].firstMatch, "joystick sesudah spawn", 25)
+        return ada(tombol("Menu jeda"), "spawn", 5)
     }
 
     func test3_Main() {

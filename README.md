@@ -14,6 +14,7 @@ Server utama City Lights Roleplay (SA-MP 0.3.7). Bisa juga menyambung ke server 
 | `App/Sources/World` | Dunia 3D (SceneKit): kota, tabrakan, pemain, kendaraan, senjata, objek server |
 | `App/Bridge` | Jembatan Objective-C++ ke kode jaringan C++ dan query server UDP |
 | `App/Resources` | Logo City Lights, ikon, karakter tim, tombol HUD, font (OFL) |
+| `UITests`, `tools/uji` | Uji otomatis di simulator dan server tesnya |
 | `Vendor/benyek-net` | Kode jaringan SA-MP dari client Android (MIT, 0.44.0 commit 444ea34). Tambahan iOS hanya `setInVehicle` di `samp_client` dan `platform_ios.cpp` |
 | `.github/workflows/build-ipa.yml` | Build IPA tanpa tanda tangan di runner macOS |
 
@@ -25,6 +26,7 @@ Server utama City Lights Roleplay (SA-MP 0.3.7). Bisa juga menyambung ke server 
 - Chat berwarna `{RRGGBB}`, perintah `/`, dialog semua gaya (pesan, isian, daftar, kata sandi, daftar tab), menu server, gametext, dan kabar tewas.
 - Textdraw dari server (kanvas 640x448) termasuk gambar sprite dan pilihan yang bisa diketuk.
 - Tombol SA-MP: TAB, ALT, F, H, Y, N, G, C, 2. Spidometer, radar, dan peta penuh.
+- HP dalam game khusus City Lights Roleplay, sama seperti di Android: SMS per nama, kontak, telepon, panggilan warga, dan aplikasi server (Bank, GPS, Iklan, dan lainnya). Bisa dimatikan di Pengaturan ("HP gaya baru").
 - Daftar server: CLRP bawaan, favorit, dan daftar internet open.mp dengan info pemain dan ping.
 - Skrip Lua (`.lua`) lewat interpreter Lua 5.4, dengan sebagian API MoonLoader dan SAMP.Lua.
 - Cek update dari `update.json` dan tombol ke halaman `comun.benyekroblox.my.id/samp`.
@@ -45,6 +47,10 @@ Tanpa berkas kota, aplikasi tetap bisa masuk server, tapi hanya menampilkan peta
 
 Tidak ada sertifikat, token, atau kata sandi di repo ini.
 
+## Uji otomatis
+
+**Actions → Uji simulator → Run workflow** menjalankan aplikasi di simulator iPhone 16 Pro, iPhone SE, dan iPad melawan server tes open.mp milik repo ini (`tools/uji`). Tesnya menekan tombol seperti pemain: launcher, unduh kota, login, jalan, menembak, mobil, helikopter, dialog, HP, dan server mati. Alamat server CLRP dialihkan ke mesin tes, jadi server asli tidak dihubungi. Tangkapan layar dan catatannya ada di bagian **Artifacts**.
+
 ## Format update untuk iOS
 
 Aplikasi membaca objek `ios` di `https://comun.benyekroblox.my.id/samp-clrp/update.json`:
@@ -60,7 +66,7 @@ Aplikasi membaca objek `ios` di `https://comun.benyekroblox.my.id/samp-clrp/upda
 }
 ```
 
-Kalau `build` lebih besar dari build terpasang, beranda menampilkan kartu update.
+Kartu update tampil di Beranda kalau `versionName` lebih baru dari versi terpasang, atau versinya sama tapi `build` lebih besar.
 
 ## Format berkas unduhan
 
