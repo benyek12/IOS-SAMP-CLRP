@@ -1,0 +1,15 @@
+#!/bin/busybox sh
+# Proses pertama di dalam mesin virtual: nyalakan jaringan, server open.mp, lalu tiga pemain tes.
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t proc none /proc; mount -t sysfs none /sys; mount -t devtmpfs none /dev 2>/dev/null
+for m in /modul/*.ko; do [ -e "$m" ] && insmod "$m"; done
+ip link set lo up; ip link set eth0 up
+ip addr add 10.0.2.15/24 dev eth0; ip route add default via 10.0.2.2
+echo "[vm] jaringan $(ip -4 addr show eth0 | grep -c inet)"
+cd /srv && ./omp-server &
+sleep 8
+for b in Bot_Satu:lingkar Bot_Dua:sopir Bot_Tiga:penumpang; do
+  ( while true; do /bin/bot 127.0.0.1 7777 "${b%:*}" 36000 rahasia "${b#*:}" > "/tmp/${b%:*}.log" 2>&1; echo "[vm] ${b%:*} berhenti, diulang"; sleep 3; done ) &
+done
+wait

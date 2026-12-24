@@ -1,0 +1,128 @@
+name: Uji simulator
+
+# Menjalankan aplikasi di simulator iPhone melawan server tes open.mp (tools/uji), menekan tombolnya seperti
+# pemain, dan menyimpan tangkapan layar. Server open.mp hanya ada untuk Linux 32-bit, jadi dijalankan di QEMU.
+# Alamat server CLRP dialihkan ke Mac tes, jadi server asli tidak ikut dihubungi.
+on:
+  push:
+    branches: [tampilan-baru]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uji-simulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - id: simpanan
+        uses: actions/cache@v4
+        with:
+          path: image
+          key: server-uji-${{ hashFiles('tools/uji/**', 'Vendor/benyek-net/**') }}
+      - name: Buat image server
+        if: steps.simpanan.outputs.cache-hit != 'true'
+        run: bash tools/uji/buat-image.sh image
+      - name: Coba image
+        if: steps.simpanan.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get install -y -q qemu-system-x86
+          bash tools/uji/jalankan-server.sh image server.log
+          for i in $(seq 1 30); do sleep 2; python3 tools/uji/cek.py 127.0.0.1 7777 | tee hasil.txt; grep -q " 3/" hasil.txt && break; done
+          tail -40 server.log; grep -q " 3/" hasil.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-uji
+          path: image
+          retention-days: 3
+
+  uji:
+    needs: server
+    runs-on: macos-15
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        hp: ["iPhone 16 Pro"]
+    env:
+      HASIL: ${{ github.workspace }}/hasil
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-uji
+          path: image
+      - name: Pilih Xcode dan simulator
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"
+          xcodebuild -version; mkdir -p "$HASIL/waktu"
+          UDID=$(xcrun simctl list devices available -j | HP="${{ matrix.hp }}" python3 -c '
+          import json, os, sys
+          d = json.load(sys.stdin)["devices"]
+          p = [(k, x["udid"]) for k, v in d.items() if "iOS-18" in k for x in v if x["name"] == os.environ["HP"]]
+          print(sorted(p)[-1][1])')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcrun simctl boot "$UDID"
+      - name: Pasang QEMU dan XcodeGen, ambil Lua
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+        run: |
+          brew install -q qemu > "$HASIL/brew.log" 2>&1 & BREW=$!
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/lua.tgz" https://www.lua.org/ftp/lua-5.4.7.tar.gz
+          echo "9fbf5e28ef86c69858f6d3d34eccc32e911c1a28b4120ff3e84aaa70cfbf1e30  $RUNNER_TEMP/lua.tgz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/lua.tgz" -C "$RUNNER_TEMP"
+          mkdir -p Vendor/lua && cp -R "$RUNNER_TEMP/lua-5.4.7/src" Vendor/lua/src
+          (cd Vendor/lua/src && rm -f lua.c luac.c linit.c liolib.c loadlib.c ldblib.c Makefile)
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+          wait $BREW || { tail -40 "$HASIL/brew.log"; exit 1; }
+          qemu-system-x86_64 --version | head -1
+      - name: Server tes
+        run: |
+          sudo ifconfig lo0 alias 31.58.143.45 netmask 255.255.255.255
+          bash tools/uji/jalankan-server.sh image "$HASIL/server.log"
+          python3 tools/uji/cek.py 31.58.143.45 7777
+      - name: Build untuk simulator
+        run: |
+          xcodebuild build-for-testing -project SAMPCLRP.xcodeproj -scheme Uji -configuration Release \
+            -destination "id=$UDID" -derivedDataPath build ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- > "$HASIL/build.log" 2>&1 || { grep -E "error:" "$HASIL/build.log" | head -60; tail -60 "$HASIL/build.log"; exit 1; }
+          grep -E "warning:" "$HASIL/build.log" | sed -E 's#.*/IOS-SAMP-CLRP/##' | sort -u | head -80 || true
+      - name: Uji
+        run: |
+          xcrun simctl bootstatus "$UDID" -b > /dev/null
+          for k in DidShowContinuousPathIntroduction DidShowGestureKeyboardIntroduction; do xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences $k -bool true; done
+          for k in KeyboardAutocorrection KeyboardPrediction KeyboardShowPredictionBar KeyboardCapsLock; do xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences $k -bool false; done
+          ( while true; do xcrun simctl io "$UDID" screenshot --type=jpeg "$HASIL/waktu/$(date +%H%M%S).jpg" > /dev/null 2>&1; sleep 2; done ) & POTRET=$!
+          set +e
+          TEST_RUNNER_UJI_KELUAR="$HASIL/foto" xcodebuild test-without-building -project SAMPCLRP.xcodeproj -scheme Uji -configuration Release \
+            -destination "id=$UDID" -derivedDataPath build -resultBundlePath "$RUNNER_TEMP/hasil.xcresult" > "$HASIL/uji.log" 2>&1
+          KODE=$?
+          kill $POTRET
+          grep -E "^UJI|error:|Test Case .*(passed|failed)|Executed" "$HASIL/uji.log" | grep -v " foto \| ketuk " | tail -150
+          exit $KODE
+      - name: Kumpulkan catatan
+        if: always()
+        run: |
+          (cd "$HASIL/waktu" && ls | xargs -n 40 sips -Z 1000 -s formatOptions 55 > /dev/null 2>&1) || true
+          mkdir -p "$HASIL/crash"; cp ~/Library/Logs/DiagnosticReports/SAMPCLRP* "$HASIL/crash/" 2>/dev/null || true
+          xcrun simctl spawn "$UDID" log show --last 40m --style compact --predicate 'process == "SAMPCLRP" AND messageType >= 16' > "$HASIL/app.log" 2>&1 || true
+          tail -c 4000000 "$HASIL/app.log" > "$HASIL/app_akhir.log"; rm -f "$HASIL/app.log"
+          D=$(xcrun simctl get_app_container "$UDID" id.benyekstore.sampclrp data 2>/dev/null) && du -sh "$D"/* 2>/dev/null | tee "$HASIL/ukuran.txt" || true
+          ls -R "$HASIL" | head -40
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hasil-${{ matrix.hp }}
+          path: hasil
+          retention-days: 5

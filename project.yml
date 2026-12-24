@@ -39,3 +39,33 @@ targets:
         CODE_SIGN_IDENTITY: ""
         DEVELOPMENT_TEAM: ""
         GCC_WARN_INHIBIT_ALL_WARNINGS: NO
+  # Uji otomatis di simulator (lihat .github/workflows/uji-simulator.yml); tidak ikut ke dalam IPA.
+  UjiSimulator:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: SAMPCLRP
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: id.benyekstore.sampclrp.uji
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: SAMPCLRP
+schemes:
+  SAMPCLRP:
+    build:
+      targets:
+        SAMPCLRP: all
+    archive:
+      config: Release
+  Uji:
+    build:
+      targets:
+        SAMPCLRP: [test]
+        UjiSimulator: [test]
+    test:
+      config: Release
+      targets:
+        - UjiSimulator

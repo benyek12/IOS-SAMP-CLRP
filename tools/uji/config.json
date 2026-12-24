@@ -1,0 +1,11 @@
+{
+  "name": "CITY LIGHTS ROLEPLAY | Uji iOS",
+  "max_players": 50,
+  "language": "Indonesia",
+  "network": { "port": 7777, "bind": "", "allow_037_clients": true },
+  "pawn": { "main_scripts": ["clrpuji 1"], "side_scripts": [], "legacy_plugins": [] },
+  "rcon": { "enable": false, "password": "tidakdipakai" },
+  "artwork": { "enable": false },
+  "logging": { "enable": false, "log_chat": true, "log_connection_messages": true, "log_deaths": true },
+  "announce": false
+}
