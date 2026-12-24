@@ -50,14 +50,16 @@ actor GameFiles {
         let name = hit.key, e = hit.value
         guard e.usize <= 64 << 20 else { throw Failure.tooBig }
         let local = root.appendingPathComponent(name)
-        var crcs = loadCrcs()
-        if crcs[name] == e.crc, let d = try? Data(contentsOf: local), d.count == Int(e.usize) { return d }
+        if loadCrcs()[name] == e.crc, let d = try? Data(contentsOf: local), d.count == Int(e.usize) { return d }
 
-        // header lokal 30 byte + nama + extra, lalu data terkompresi
-        let head = try await range(e.offset, 30)
-        guard head.count >= 30, head.u32(0) == 0x04034b50 else { throw Failure.notZip }
-        let start = e.offset + 30 + Int64(head.u16(26)) + Int64(head.u16(28))
-        let comp = try await range(start, e.csize)
+        // header lokal 30 byte + nama + extra, lalu data terkompresi. Sekali ambil saja: panjang extra belum
+        // diketahui, jadi dilebihkan sedikit; kalau ternyata kurang, sisanya diambil lagi.
+        let awal = 30 + Int64(name.utf8.count)
+        let total = try await resolve().total
+        let blok = try await range(e.offset, min(awal + 64 + e.csize, total - e.offset))
+        guard blok.count >= 30, blok.u32(0) == 0x04034b50 else { throw Failure.notZip }
+        let lewat = 30 + Int(blok.u16(26)) + Int(blok.u16(28)), akhir = lewat + Int(e.csize)
+        let comp = akhir <= blok.count ? blok.subdata(in: lewat..<akhir) : try await range(e.offset + Int64(lewat), e.csize)
         let out: Data
         switch e.method {
         case 0: out = comp
@@ -67,9 +69,26 @@ actor GameFiles {
         guard CRC32.of(out) == e.crc else { throw Failure.inflate }
         try fm.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
         try out.write(to: local, options: .atomic)
+        // dibaca ulang: berkas lain bisa selesai selama menunggu jaringan
+        var crcs = loadCrcs()
         crcs[name] = e.crc
         saveCrcs(crcs)
         return out
+    }
+
+    /// Pastikan semua berkas kecil ini ada di HP, beberapa sekaligus. Nama yang tidak ada di paket dilewati.
+    nonisolated func siapkan(_ paths: [String]) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            var sisa = paths.makeIterator()
+            func tambah() {
+                guard let p = sisa.next() else { return }
+                group.addTask {
+                    do { _ = try await self.data(p) } catch Failure.missing { }
+                }
+            }
+            for _ in 0..<6 { tambah() }
+            while try await group.next() != nil { tambah() }
+        }
     }
 
     // MARK: file besar (dunia 3D)
@@ -390,28 +409,6 @@ actor GameFiles {
     }
 }
 
-enum CRC32 {
-    private static let table: [UInt32] = (0..<256).map { i -> UInt32 in
-        var c = UInt32(i)
-        for _ in 0..<8 { c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1 }
-        return c
-    }
-    static func of(_ d: Data) -> UInt32 {
-        var c: UInt32 = 0xFFFFFFFF
-        d.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
-            for x in b { c = table[Int((c ^ UInt32(x)) & 0xFF)] ^ (c >> 8) }
-        }
-        return c ^ 0xFFFFFFFF
-    }
-    static func of(_ s: String) -> UInt32 { of(Data(s.utf8)) }
-    /// Lanjutkan CRC berjalan (mulai dari 0xFFFFFFFF, hasil akhir di-XOR 0xFFFFFFFF).
-    static func update(_ start: UInt32, _ b: UnsafeRawBufferPointer) -> UInt32 {
-        var c = start
-        for x in b { c = table[Int((c ^ UInt32(x)) & 0xFF)] ^ (c >> 8) }
-        return c
-    }
-}
-
 /// Inflate (deflate mentah, seperti di ZIP) sedikit demi sedikit, supaya file ratusan MB tidak perlu
 /// ditampung utuh di memori.
 final class StreamInflater {
@@ -458,23 +455,5 @@ final class StreamInflater {
             if stream.pointee.src_size == 0 && produced < cap && !final { return }
             if final && produced == 0 && stream.pointee.src_size == 0 { return }
         }
-    }
-}
-
-extension Data {
-    func u16(_ o: Int) -> UInt16 { UInt16(self[startIndex + o]) | UInt16(self[startIndex + o + 1]) << 8 }
-    func u32(_ o: Int) -> UInt32 { UInt32(u16(o)) | UInt32(u16(o + 2)) << 16 }
-    func f32(_ o: Int) -> Float { Float(bitPattern: u32(o)) }
-    /// Posisi terakhir urutan byte (relatif ke awal Data).
-    func lastIndex(of pattern: [UInt8]) -> Int? {
-        guard count >= pattern.count else { return nil }
-        var i = count - pattern.count
-        while i >= 0 {
-            var ok = true
-            for (k, b) in pattern.enumerated() where self[startIndex + i + k] != b { ok = false; break }
-            if ok { return i }
-            i -= 1
-        }
-        return nil
     }
 }

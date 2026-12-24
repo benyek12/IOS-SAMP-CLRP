@@ -350,6 +350,14 @@ static SampEventKind kindOf(SampEvent::Type t) {
     if (_client) _client->menuQuit();
 }
 
+- (void)interiorChanged:(NSInteger)interior {
+    if (_client && interior >= 0 && interior < 256) _client->interiorChanged(static_cast<int>(interior));
+}
+
+- (void)updateMoney:(NSInteger)money {
+    if (_client) _client->updateStats(static_cast<int32_t>(money), 0);
+}
+
 - (void)clickPlayer:(NSInteger)playerId {
     if (_client && playerId >= 0) _client->clickPlayer(static_cast<int>(playerId));
 }

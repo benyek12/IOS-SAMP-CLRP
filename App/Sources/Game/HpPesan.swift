@@ -3,7 +3,7 @@ import Foundation
 
 // Logika HP CLRP: format SMS dan telepon City Lights Roleplay, kotak pesan, dan pembaca HP textdraw server.
 // Aturannya sama dengan client Android (PhoneMessages.kt, TeleponHp.kt, HpServer.kt). Tanpa tampilan,
-// supaya bisa dites sendiri (UITests/UjiHp.swift).
+// supaya bisa dites sendiri (tools/uji/HpTes.swift).
 
 /// Pola teks; hasil `cari` = semua kelompok (0 = seluruhnya), nil = tidak cocok.
 struct Pola {

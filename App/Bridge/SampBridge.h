@@ -232,6 +232,10 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
 /// Menu server: pilih baris / tutup.
 - (void)menuSelect:(NSInteger)row;
 - (void)menuQuit;
+/// Interior GTA sudah berganti (OnPlayerInteriorChange, dipakai GetPlayerInterior di server).
+- (void)interiorChanged:(NSInteger)interior;
+/// Uang yang tampil di layar, dilaporkan ke server (GetPlayerMoney).
+- (void)updateMoney:(NSInteger)money;
 /// OnPlayerClickPlayer (ketuk nama di daftar pemain).
 - (void)clickPlayer:(NSInteger)playerId;
 /// Posisi kamera saat menonton (sinkron penonton). valid = NO: pakai posisi target.

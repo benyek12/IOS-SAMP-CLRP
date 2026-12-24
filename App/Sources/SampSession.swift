@@ -171,6 +171,7 @@ final class SampSession: ObservableObject {
         idSpido = []; spidoServer = false
         hp.bersihkan()
         health = 100; armour = 0; money = 0; wanted = 0
+        bridge.updateMoney(0)
     }
 
     /// Catat apakah textdraw ini menampilkan kecepatan kendaraan.
@@ -597,7 +598,11 @@ final class SampSession: ObservableObject {
         case .setFacing:
             pos.angle = e.angle
             if hasPos { map.setMe(x: pos.x, y: pos.y, z: pos.z, angle: e.angle) }
-        case .setInterior, .checkpoint, .raceCheckpoint, .mapIcon, .mapIconRemove, .gangZone,
+        case .setInterior:
+            // seperti client PC: server baru tahu pemain pindah interior setelah client melaporkannya
+            if e.a != map.interior { bridge.interiorChanged(e.a) }
+            map.handle(e)
+        case .checkpoint, .raceCheckpoint, .mapIcon, .mapIconRemove, .gangZone,
              .playerIn, .playerOut, .remoteSync, .markers, .playerInfo:
             map.handle(e)
         case .setHealth:
@@ -608,6 +613,7 @@ final class SampSession: ObservableObject {
             // a = jumlah yang ditambahkan, b = 1 kalau uang direset dulu
             if e.b == 1 { money = 0 }
             money += e.a
+            bridge.updateMoney(money)
         case .wanted: wanted = e.a
         case .setTime: hour = e.a; minute = e.b; VehicleLive.shared.hour = e.a
         case .dialog:

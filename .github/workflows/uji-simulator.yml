@@ -12,7 +12,25 @@ on:
 permissions:
   contents: read
 
+# kiriman baru menggantikan tes yang masih berjalan
+concurrency:
+  group: uji-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  kota:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: kota
+          key: kota-${{ hashFiles('tools/uji/ambil-kota.py', 'App/Sources/World/WorldStore.swift') }}
+          restore-keys: kota-
+      - name: Baca seluruh kota asli
+        run: bash tools/uji/tes-kota.sh kota
+
   server:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -43,14 +61,21 @@ jobs:
 
   uji:
     needs: server
-    runs-on: macos-15
+    runs-on: ${{ matrix.mesin }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
+      # job yang 15 menit tidak kebagian mesin Mac dibatalkan GitHub, jadi jangan antre sekaligus
+      max-parallel: 2
       matrix:
-        hp: ["iPhone 16 Pro", "iPhone SE (3rd generation)", "iPad (A16)"]
+        include:
+          - { hp: "iPhone 16 Pro", ios: 18, mesin: macos-15 }
+          - { hp: "iPhone 17", ios: 26, mesin: macos-26 }
+          - { hp: "iPhone SE (3rd generation)", ios: 18, mesin: macos-15 }
+          - { hp: "iPad (A16)", ios: 26, mesin: macos-26 }
     env:
       HASIL: ${{ github.workspace }}/hasil
+      IOS: ${{ matrix.ios }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -59,11 +84,12 @@ jobs:
           path: image
       - name: Pilih Xcode dan simulator
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"
+          # iOS 18 dengan Xcode 16 (sama dengan Build IPA), iOS 26 dengan Xcode 26
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_$([ "$IOS" = 18 ] && echo 16 || echo "$IOS")*.app | sort -V | tail -1)"
           xcodebuild -version; mkdir -p "$HASIL/waktu"
           RT=$(xcrun simctl list runtimes available -j | python3 -c '
-          import json, sys
-          r = [(tuple(map(int, x["version"].split("."))), x["identifier"]) for x in json.load(sys.stdin)["runtimes"] if x["identifier"].split(".")[-1].startswith("iOS-18")]
+          import json, os, sys
+          r = [(tuple(map(int, x["version"].split("."))), x["identifier"]) for x in json.load(sys.stdin)["runtimes"] if x["identifier"].split(".")[-1].startswith("iOS-" + os.environ["IOS"])]
           print(sorted(r)[-1][1])')
           echo "$RT"; UDID=$(xcrun simctl create uji "${{ matrix.hp }}" "$RT")
           echo "UDID=$UDID" >> "$GITHUB_ENV"

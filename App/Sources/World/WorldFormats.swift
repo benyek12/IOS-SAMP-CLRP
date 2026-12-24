@@ -947,9 +947,45 @@ final class WorldIndex {
 
     static func cellKey(_ x: Int32, _ y: Int32) -> Int64 { Int64(x) << 32 | Int64(UInt32(bitPattern: y)) }
 
+    /// IDE dan IPL yang disebut di gta.dat, ditulis sebagai jalur di paket (data/maps/...).
+    static func mapList(_ gtaDat: Data) -> [String] {
+        var out: [String] = []
+        for raw in String(decoding: gtaDat, as: UTF8.self).split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+            guard parts.count == 2, parts[0] == "IDE" || parts[0] == "IPL" else { continue }
+            out.append(parts[1].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "\\", with: "/"))
+        }
+        return out
+    }
+
+    /// Susun seluruh peta dari daftar IDE/IPL dan IPL biner di dalam IMG. `isi` mengambil isi satu berkas.
+    static func susun(_ list: [String], img: ImgArchive, isi: (String) -> Data?) -> WorldIndex {
+        let index = WorldIndex()
+        for p in list where p.lowercased().hasSuffix(".ide") {
+            if let d = isi(p) { index.addIDE(String(decoding: d, as: UTF8.self)) }
+        }
+        var parents: [String: (first: Int, count: Int)] = [:]
+        for p in list where p.lowercased().hasSuffix(".ipl") {
+            guard let d = isi(p) else { continue }
+            let r = index.addIPL(String(decoding: d, as: UTF8.self))
+            let base = p.split(separator: "/").last.map { $0.lowercased().replacingOccurrences(of: ".ipl", with: "") } ?? ""
+            parents[base] = r
+        }
+        // IPL biner di dalam IMG: <induk>_stream<N>.ipl
+        for name in img.items.keys.sorted() where name.hasSuffix(".ipl") {
+            guard let d = img.read(name) else { continue }
+            var parent: (first: Int, count: Int)?
+            if let r = name.range(of: "_stream") { parent = parents[String(name[..<r.lowerBound])] }
+            index.addBinaryIPL(d, parentFirst: parent?.first, parentCount: parent?.count ?? 0)
+        }
+        index.finish()
+        return index
+    }
+
     func addIDE(_ text: String) {
         var sec = ""
-        for raw in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+        for raw in text.split(whereSeparator: \.isNewline) {
             var line = String(raw)
             if let h = line.firstIndex(of: "#") { line = String(line[..<h]) }
             line = line.trimmingCharacters(in: .whitespaces)
@@ -971,7 +1007,7 @@ final class WorldIndex {
         let first = instances.count
         var local: [Int32] = []
         var sec = ""
-        for raw in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+        for raw in text.split(whereSeparator: \.isNewline) {
             var line = String(raw)
             if let h = line.firstIndex(of: "#") { line = String(line[..<h]) }
             line = line.trimmingCharacters(in: .whitespaces)

@@ -12,17 +12,6 @@ enum LayarNyala {
     private static func terapkan() { UIApplication.shared.isIdleTimerDisabled = !alasan.isEmpty }
 }
 
-/// Data dunia 3D yang sudah dibuka (dipakai bersama oleh tampilan 3D). Tidak diubah lagi setelah dimuat.
-final class WorldData {
-    let index: WorldIndex
-    let img: ImgArchive
-    let tex: TexSet
-    let cols: ColLibrary
-    init(index: WorldIndex, img: ImgArchive, tex: TexSet, cols: ColLibrary) {
-        self.index = index; self.img = img; self.tex = tex; self.cols = cols
-    }
-}
-
 /// Mengunduh dan memuat file kota dari paket game resmi (gta.zip yang sama dengan client Android).
 /// Hanya model, tekstur, dan letak gedung yang diambil, sekitar 244 MB unduhan.
 @MainActor
@@ -60,9 +49,8 @@ final class WorldStore: ObservableObject {
     func refresh() {
         guard !busy, data == nil else { return }
         let files = GameFiles.shared
-        if let list = Self.localMapList(), Self.bigFiles.allSatisfy({ files.installedLocally($0) != nil }),
-           (Self.smallFiles + list).allSatisfy({ files.installedLocally($0) != nil }) {
-            load()
+        if let list = Self.localMapList(), (Self.bigFiles + Self.smallFiles).allSatisfy({ files.installedLocally($0) != nil }) {
+            if list.allSatisfy({ files.installedLocally($0) != nil }) { load() } else { lengkapi(list) }
             return
         }
         Task {
@@ -71,6 +59,22 @@ final class WorldStore: ObservableObject {
                 if !self.busy && self.data == nil { self.state = .missing(download: max(0, p.download - p.partial), disk: p.disk) }
             } catch {
                 if !self.busy && self.data == nil { self.state = .failed(Self.pesan(error)) }
+            }
+        }
+    }
+
+    /// Berkas besar sudah ada, tinggal daftar letak gedung (sekitar 1,6 MB). Versi lama tidak mengunduhnya,
+    /// akibatnya kota kosong padahal tertulis "siap dipakai".
+    private func lengkapi(_ list: [String]) {
+        state = .loading
+        Task {
+            var galat: Error?
+            do { try await GameFiles.shared.siapkan(list) } catch { galat = error }
+            let files = GameFiles.shared
+            if let galat, !list.contains(where: { files.installedLocally($0) != nil }) {
+                state = .failed(Self.pesan(galat))
+            } else {
+                load()
             }
         }
     }
@@ -96,9 +100,8 @@ final class WorldStore: ObservableObject {
                     done += sizes[i]
                 }
                 state = .downloading(0.99, "Daftar letak gedung…")
-                for p in Self.smallFiles + Self.extraSmall { _ = try await files.data(p) }
-                let list = Self.mapList(try await files.data("data/gta.dat"))
-                for p in list { _ = try? await files.data(p) }
+                try await files.siapkan(Self.smallFiles + Self.extraSmall)
+                try await files.siapkan(WorldIndex.mapList(try await files.data("data/gta.dat")))
                 load()
             } catch {
                 if Task.isCancelled || error is CancellationError { refreshAfterStop() } else { state = .failed(Self.pesan(error)) }
@@ -186,7 +189,7 @@ final class WorldStore: ObservableObject {
                     }
                     done += sizes[i]
                 }
-                for p in Self.extraSmall { _ = try await files.data(p) }
+                try await files.siapkan(Self.extraSmall)
                 extra = .ready
                 // buka ulang supaya interior dan objek ikut dimuat
                 data = nil
@@ -270,26 +273,9 @@ final class WorldStore: ObservableObject {
         for n in ["gta_int", "samp"] { if let db = texDB(files, n) { dbs.append(db) } }
         let tex = TexSet(dbs)
         guard let list = localMapList() else { return .failure(LoadError(message: "Daftar peta (gta.dat) tidak ada")) }
-        let index = WorldIndex()
-        for p in list where p.lowercased().hasSuffix(".ide") {
-            if let u = files.installedLocally(p), let d = try? Data(contentsOf: u) { index.addIDE(String(decoding: d, as: UTF8.self)) }
-        }
-        var parents: [String: (first: Int, count: Int)] = [:]
-        for p in list where p.lowercased().hasSuffix(".ipl") {
-            guard let u = files.installedLocally(p), let d = try? Data(contentsOf: u) else { continue }
-            let r = index.addIPL(String(decoding: d, as: UTF8.self))
-            let base = (p as NSString).lastPathComponent.lowercased().replacingOccurrences(of: ".ipl", with: "")
-            parents[base] = r
-        }
-        // IPL biner di dalam IMG: <induk>_stream<N>.ipl
-        for name in img.items.keys.sorted() where name.hasSuffix(".ipl") {
-            guard let d = img.read(name) else { continue }
-            var parent: (first: Int, count: Int)?
-            if let r = name.range(of: "_stream") { parent = parents[String(name[..<r.lowerBound])] }
-            index.addBinaryIPL(d, parentFirst: parent?.first, parentCount: parent?.count ?? 0)
-        }
-        index.finish()
-        if index.instances.isEmpty { return .failure(LoadError(message: "Letak gedung tidak terbaca")) }
+        let index = WorldIndex.susun(list, img: img) { p in files.installedLocally(p).flatMap { try? Data(contentsOf: $0) } }
+        if index.models.isEmpty { return .failure(LoadError(message: "Daftar model kota tidak terbaca")) }
+        if index.cells.isEmpty { return .failure(LoadError(message: "Letak gedung tidak terbaca")) }
         return .success(WorldData(index: index, img: img, tex: tex, cols: ColLibrary(img: img)))
     }
 
@@ -301,21 +287,9 @@ final class WorldStore: ObservableObject {
         return TexDB(txt: txt, toc: toc, dat: datURL)
     }
 
-    /// IDE dan IPL yang disebut di gta.dat, ditulis sebagai jalur di paket (data/maps/...).
-    nonisolated static func mapList(_ gtaDat: Data) -> [String] {
-        var out: [String] = []
-        for raw in String(decoding: gtaDat, as: UTF8.self).split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
-            guard parts.count == 2, parts[0] == "IDE" || parts[0] == "IPL" else { continue }
-            out.append(parts[1].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "\\", with: "/"))
-        }
-        return out
-    }
-
     nonisolated static func localMapList() -> [String]? {
         guard let u = GameFiles.shared.installedLocally("data/gta.dat"), let d = try? Data(contentsOf: u) else { return nil }
-        return mapList(d)
+        return WorldIndex.mapList(d)
     }
 
     /// Pesan galat yang bisa ditindaklanjuti pemain.
