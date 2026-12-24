@@ -59,12 +59,11 @@ jobs:
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"
           xcodebuild -version; mkdir -p "$HASIL/waktu"
-          UDID=$(xcrun simctl list devices available -j | HP="${{ matrix.hp }}" python3 -c '
-          import json, os, sys
-          d = json.load(sys.stdin)["devices"]
-          p = [(k, x["udid"]) for k, v in d.items() if "iOS-18" in k for x in v if x["name"] == os.environ["HP"]]
-          print({k: [x["name"] for x in v] for k, v in d.items() if v}, file=sys.stderr)
-          print(sorted(p)[-1][1])')
+          RT=$(xcrun simctl list runtimes available -j | python3 -c '
+          import json, sys
+          r = [(tuple(map(int, x["version"].split("."))), x["identifier"]) for x in json.load(sys.stdin)["runtimes"] if x["identifier"].split(".")[-1].startswith("iOS-18")]
+          print(sorted(r)[-1][1])')
+          echo "$RT"; UDID=$(xcrun simctl create uji "${{ matrix.hp }}" "$RT")
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot "$UDID"
