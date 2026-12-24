@@ -7,6 +7,8 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
+#include <map>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -84,6 +86,7 @@ struct SampEvent {
         SetWeather,    // a = cuaca
         Controllable,  // a = 1 bisa bergerak, 0 dibekukan
         CameraBehind,
+        CameraAttachObject,  // a = id objek (AttachCameraToObject / AttachCameraToPlayerObject)
         Money,         // a = jumlah (Give: tambah), b = 1 kalau reset dulu
         Disconnected,  // text = alasan
         Scores,        // rows = daftar pemain (TAB)
@@ -188,6 +191,7 @@ struct SampEvent {
         CameraInterp,  // a = 1 posisi kamera / 0 titik dilihat, pos = dari, target = ke, b = waktu (ms), style = mode
         BulletHitMe,   // peluru pemain lain kena pemain sendiri: a = penembak, b = senjata
         RemoteShot,    // pemain lain menembak: a = penembak, b = senjata, pos = titik kena
+        BulletHitCar,  // peluru pemain lain kena kendaraan: a = penembak, b = senjata, id = kendaraan, pos = titik kena
         RemoteAim,     // bidikan pemain lain: a = pemain, pos = posisi kamera, target = arah depan kamera
         RemoteEnterCar, // pemain lain mulai naik kendaraan: a = pemain, b = kendaraan, style = 1 penumpang
         RemoteExitCar,  // pemain lain mulai turun: a = pemain, b = kendaraan
@@ -211,6 +215,7 @@ struct SampEvent {
     std::vector<ScoreRow> rows;
     TextDrawData td;
     int weapon = -1;  // RemoteSync jalan kaki: senjata di tangan (-1 = tidak ada data)
+    bool driveBy = false;  // RemoteSync penumpang: bit drive-by sinkron penumpang
     int special = 0;  // RemoteSync jalan kaki: special action SA-MP (1 = jongkok)
                       // RemoteSync sopir: bit 0 sirene menyala, bit 1 roda pendarat (pesawat)
     int trailer = -1; // RemoteSync sopir: id trailer yang ditarik (-1 tidak ada data, 0 tidak menarik)
@@ -267,6 +272,8 @@ struct FootState {
     uint8_t weapon = 0;
     uint8_t specialAction = 0;
     uint16_t surfId = 0;  // kendaraan yang dipijak (0 = tidak)
+    uint16_t animId = 0;     // nomor animasi SA-MP yang sedang dimainkan (GetPlayerAnimationIndex)
+    uint16_t animFlags = 0;
     Vec3 surfOffset;      // selisih posisi ped - kendaraan
 };
 
@@ -301,13 +308,14 @@ public:
     void updateCar(const CarState& s);          // pemain di kendaraan (posisi kendaraan terbaru)
     void enterVehicle(uint16_t vehicleId, bool passenger);  // naik (OnPlayerEnterVehicle)
     void exitVehicle(uint16_t vehicleId);       // turun (OnPlayerExitVehicle), kembali sync jalan kaki
-    // dimasukkan/dikeluarkan server (PutPlayerInVehicle/RemovePlayerFromVehicle): ganti sinkron tanpa RPC.
-    // seat < 0 = jalan kaki, 0 = sopir, 1..3 = penumpang
+    // iOS: dimasukkan / dikeluarkan server (PutPlayerInVehicle), ganti jenis sinkron tanpa RPC. seat < 0 = jalan kaki
     void setInVehicle(uint16_t vehicleId, int seat);
     // Tekan tombol SA-MP selama holdMs (dari tombol layar).
     // keys = bit KEY_* 16-bit (TAB=1, F=16, 2=512, ALT=1024);
     // extra = 1 Y, 2 N, 3 H (dikirim di 2 bit atas byte senjata).
     void pressKey(uint16_t keys, uint8_t extra, int holdMs = 250);
+    /** Berapa kali tombol H (aksi tambahan 3) ditekan sejak masuk; untuk drive-by penumpang. */
+    int hPresses() const { return hPresses_.load(std::memory_order_relaxed); }
     void requestScores();                       // minta skor & ping (TAB)
     void clickMap(const Vec3& pos);             // tanda peta (OnPlayerClickMap)
     // Posisi kamera untuk sinkron penonton (seperti client SA-MP: posisi kamera yang dikirim).
@@ -473,6 +481,11 @@ private:
     void sendStats();
     VoiceFn voice_;
     bool voiceMic_ = false;
+    // Catatan RPC dari server selama 30 dtk setelah mati (diagnosa animasi sekarat dll).
+    std::chrono::steady_clock::time_point rpcWatchUntil_{};
+    std::map<int, int> rpcWatch_;
+    std::atomic<int> hPresses_{0};
+    std::atomic<int64_t> hLastMs_{0};  // H terakhir (termasuk ulangan saat ditahan)
     std::deque<std::string> recentChat_;  // 6 pesan server terakhir (ditulis ke log saat putus)
     int soundLogCount_ = 0;               // PlayerPlaySound yang sudah dicatat
 

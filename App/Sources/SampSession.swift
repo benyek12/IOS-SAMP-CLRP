@@ -11,6 +11,8 @@ struct ChatLine: Identifiable {
 
 struct DialogState: Identifiable, Equatable {
     var id: Int
+    /// Naik tiap dialog baru, supaya isian dan pilihan lama tidak terbawa.
+    var nomor = 0
     var style: Int
     var title: String
     var body: String
@@ -32,6 +34,50 @@ struct ScoreRow: Identifiable {
     var ping: Int
 }
 
+/// Textdraw server (nilai, supaya tampilan ikut berubah saat teksnya diganti).
+struct TextDrawItem: Identifiable, Equatable {
+    var id: Int
+    var flags: Int
+    var letterX: Float, letterY: Float
+    var letterColor: UInt32
+    var textX: Float, textY: Float
+    var boxColor: UInt32
+    var shadow: Int, outline: Int
+    var backColor: UInt32
+    var style: Int
+    var selectable: Bool
+    var x: Float, y: Float
+    var model: Int
+    var text: String
+
+    init(_ t: SampTextDraw) {
+        id = t.tdId; flags = t.flags; letterX = t.letterX; letterY = t.letterY; letterColor = t.letterColor
+        textX = t.textX; textY = t.textY; boxColor = t.boxColor; shadow = t.shadow; outline = t.outline
+        backColor = t.backColor; style = t.style; selectable = t.selectable; x = t.x; y = t.y
+        model = t.model; text = t.text
+    }
+}
+
+/// Versi dan identitas yang diterima tiap server, supaya sambungan berikutnya langsung cocok.
+enum ServerMemory {
+    static func value(_ kind: String, _ server: String) -> Bool? {
+        (UserDefaults.standard.dictionary(forKey: kind) as? [String: Bool])?[server]
+    }
+    static func set(_ kind: String, _ server: String, _ v: Bool) {
+        var d = UserDefaults.standard.dictionary(forKey: kind) as? [String: Bool] ?? [:]
+        d[server] = v
+        UserDefaults.standard.set(d, forKey: kind)
+    }
+    /// Serial bergaya PC, tetap sama untuk HP ini.
+    static var pcSerial: String {
+        let k = "pc_serial"
+        if let v = UserDefaults.standard.string(forKey: k), v.count == 32 { return v }
+        let v = UUID().uuidString.replacingOccurrences(of: "-", with: "").uppercased()
+        UserDefaults.standard.set(v, forKey: k)
+        return v
+    }
+}
+
 /// Sesi bermain: memanggil SampBridge, menampung chat, dialog, textdraw, dan status pemain.
 @MainActor
 final class SampSession: ObservableObject {
@@ -41,10 +87,28 @@ final class SampSession: ObservableObject {
     @Published var server: ServerEntry = .cityLights
     @Published var chat: [ChatLine] = []
     @Published var dialog: DialogState?
-    @Published var textDraws: [Int: SampTextDraw] = [:]
+    @Published var textDraws: [Int: TextDrawItem] = [:]
     @Published var tdSelectColor: UInt32? = nil
     @Published var gameTexts: [Int: GameTextState] = [:]
     @Published var classSelect = false
+    /// Sedang menonton pemain/kendaraan lain (TogglePlayerSpectating).
+    @Published var spectating = false
+    /// Server memasang kamera sendiri (login, pilih karakter): dunia 3D digambar walau belum spawn.
+    @Published var serverCamera = false
+    @Published var menu: ServerMenu?
+    @Published var kabar: [KabarTewas] = []
+    /// Keterangan di layar tewas, nil = hidup.
+    @Published var tewas: String?
+    /// Server punya spidometer sendiri lewat textdraw: spidometer kita disembunyikan.
+    @Published private(set) var spidoServer = false
+    private var idSpido: Set<Int> = []
+    private var nomorDialog = 0
+    /// Keterangan terakhir dari koneksi, untuk layar loading.
+    @Published var status = ""
+    @Published var serverName = ""
+    private var menus: [Int: ServerMenu] = [:]
+    private var nomorKabar = 0
+    private var options = ConnectOptions()
     @Published var classIndex = 0
     @Published var scores: [ScoreRow] = []
     @Published var health: Int = 100
@@ -76,19 +140,47 @@ final class SampSession: ObservableObject {
         }
     }
 
-    func connect(server: ServerEntry, nickname: String, password: String = "", pcIdentity: Bool) {
-        disconnect(silent: true)
-        self.server = server
-        chat.removeAll(); textDraws.removeAll(); gameTexts.removeAll(); scores.removeAll()
+    /// Sudah ada yang bisa dilakukan pemain di layar (login, pilih karakter, atau sudah spawn).
+    var siap: Bool {
+        phase == .spawned || dialog != nil || classSelect || tdSelectColor != nil || menu != nil || spectating
+    }
+
+    /// Kosongkan semua yang berasal dari server (sambungan baru, atau mode permainan dimulai ulang).
+    private func resetServerState() {
+        textDraws.removeAll(); gameTexts.removeAll(); scores.removeAll()
         dialog = nil; tdSelectColor = nil; classSelect = false; hasPos = false
+        menu = nil; menus = [:]; kabar = []
+        spectating = false; serverCamera = false
+        spawnPos = nil
         map.reset()
         PedLive.shared.reset()
         LabelLive.shared.reset()
         WeaponLive.shared.reset()
-        dead = false
+        VehicleLive.shared.reset()
+        ObjectLive.shared.reset()
+        CameraLive.shared.reset()
+        AliranSuara.shared.berhenti()
+        dead = false; tewas = nil
+        idSpido = []; spidoServer = false
+        health = 100; armour = 0; money = 0; wanted = 0
+    }
+
+    /// Catat apakah textdraw ini menampilkan kecepatan kendaraan.
+    private func periksaSpido(_ id: Int, _ teks: String?) {
+        let ya = teks?.range(of: "km/h", options: .caseInsensitive) != nil
+        if ya { idSpido.insert(id) } else { idSpido.remove(id) }
+        if spidoServer == idSpido.isEmpty { spidoServer = !idSpido.isEmpty }
+    }
+
+    func connect(server: ServerEntry, nickname: String, password: String = "", options: ConnectOptions) {
+        disconnect(silent: true)
+        self.server = server
+        self.options = options
+        chat.removeAll()
+        status = ""; serverName = ""
+        resetServerState()
         let b = bridge
         LabelLive.shared.onPickup = { id in b.pickUpPickup(id) }
-        VehicleLive.shared.reset()
         VehicleLive.shared.onExplode = { [weak self] id, inside in
             guard let self, self.phase == .spawned else { return }
             self.bridge.vehicleDestroyed(id)
@@ -97,28 +189,33 @@ final class SampSession: ObservableObject {
                 self.die(killer: 65535, reason: 51)
             }
         }
-        ObjectLive.shared.reset()
-        health = 100; armour = 0; money = 0; wanted = 0
         setUpLua()
         phase = .connecting
         addChat("{00E5FF}Menyambung ke \(server.title) (\(server.key))...")
-        let dl = UserDefaults.standard.object(forKey: "dl_models") as? Bool ?? true
+        dlModels = 0
         dlExpected = 0
         DLStore.shared.resetCounters()
         DLStore.shared.onProgress = { [weak self] done, failed in
             Task { @MainActor in
                 guard let self, self.dlExpected > 0, done + failed == self.dlExpected else { return }
+                SpriteStore.shared.cobaLagi()
                 self.addChat(failed == 0
                     ? "{00E5FF}Model custom server siap (\(done) berkas)."
                     : "{FFB020}Model custom: \(done) berkas terunduh, \(failed) gagal. Objek yang gagal tampil dengan model dasarnya.")
                 self.dlExpected = 0
             }
         }
-        bridge.start(withHost: server.host, port: server.port, nickname: nickname, password: password, pcIdentity: pcIdentity, dlModels: dl)
-        timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+        let pc = options.pcMode == 1 || (options.pcMode == 0 && ServerMemory.value("pc_servers", server.key) == true)
+        bridge.start(withHost: server.host, port: server.port, nickname: nickname, password: password,
+                     pcIdentity: pc, pcAuto: options.pcMode == 0, pcSerial: ServerMemory.pcSerial,
+                     dlModels: options.dlModels, dlPrefer: options.dlModels && ServerMemory.value("dl_servers", server.key) != false)
+        // mode .common: jaringan tetap diproses selama pemain menggulung daftar atau menggeser layar
+        let t = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
-        UIApplication.shared.isIdleTimerDisabled = true
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        LayarNyala.minta("main")
     }
 
     func disconnect(silent: Bool = false) {
@@ -127,7 +224,8 @@ final class SampSession: ObservableObject {
         if bridge.running { bridge.stop() }
         if !silent { phase = .idle }
         paused = false
-        UIApplication.shared.isIdleTimerDisabled = false
+        AliranSuara.shared.berhenti()
+        LayarNyala.lepas("main")
     }
 
     func addChat(_ raw: String, color: UInt32? = nil) {
@@ -230,6 +328,25 @@ final class SampSession: ObservableObject {
 
     func refreshScores() { bridge.requestScores() }
 
+    /// Ketuk nama di daftar pemain (OnPlayerClickPlayer).
+    func clickPlayer(_ id: Int) { bridge.clickPlayer(id) }
+
+    func pickMenu(_ row: Int) {
+        bridge.menuSelect(row)
+        menu = nil
+    }
+
+    func quitMenu() {
+        bridge.menuQuit()
+        menu = nil
+    }
+
+    /// Posisi kamera saat menonton, dikirim ke server supaya sekitar target ikut dimuat.
+    func spectatorCamera(_ eye: SIMD3<Float>) {
+        guard spectating else { return }
+        bridge.spectatorCameraX(eye.x, y: eye.y, z: eye.z, valid: true)
+    }
+
     /// Tanda peta (OnPlayerClickMap). Tinggi tanah tidak diketahui tanpa dunia 3D, jadi z = 0
     /// (server biasanya memakai SetPlayerPosFindZ untuk teleport admin).
     func clickMap(x: Float, y: Float) {
@@ -306,10 +423,15 @@ final class SampSession: ObservableObject {
         dead = true
         bridge.sendDeathReason(reason, killer: killer)
         WeaponLive.shared.reset()
-        addChat("{FF5A5A}Kamu mati. Spawn ulang sebentar lagi...")
+        let senjata = WeaponInfo.table[reason]?.name
+        if killer >= 0, killer < 65535, let nama = LabelLive.shared.names[killer]?.0, !nama.isEmpty {
+            tewas = "Dibunuh oleh " + nama + (senjata.map { " · " + $0 } ?? "")
+        } else {
+            tewas = ""
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
             guard let self, self.dead, self.phase == .spawned else { return }
-            self.dead = false
+            self.dead = false; self.tewas = nil
             self.health = 100
             if let sp = self.spawnPos {
                 self.pos = sp; self.hasPos = true
@@ -344,14 +466,25 @@ final class SampSession: ObservableObject {
         if tick % 6 == 0 { map.flushPlayers() }
         if tick % 20 == 0 {
             let now = Date()
-            gameTexts = gameTexts.filter { $0.value.until > now }
-            if phase == .spawned, hasPos, Date().timeIntervalSince(lastLocalMove) > 1 {
+            if gameTexts.contains(where: { $0.value.until <= now }) { gameTexts = gameTexts.filter { $0.value.until > now } }
+            if kabar.contains(where: { $0.sampai <= now }) { kabar.removeAll { $0.sampai <= now } }
+            AliranSuara.shared.perbarui(SIMD3(pos.x, pos.y, pos.z))
+            if phase == .spawned, hasPos, !spectating, !VehicleLive.shared.inside, Date().timeIntervalSince(lastLocalMove) > 1 {
                 bridge.updateFootX(pos.x, y: pos.y, z: pos.z, angle: pos.angle, health: health, armour: armour)
             }
         }
     }
 
     private func handle(_ e: SampEventObj) {
+        switch e.kind {
+        case .joined, .gameRestart, .spawn, .controllable, .spectate, .specSwitch, .specTarget,
+             .cameraPos, .cameraLookAt, .cameraInterp, .cameraBehind, .cameraAttachObject:
+            let c = CameraLive.shared
+            c.handle(e)
+            if spectating != c.spectating { spectating = c.spectating }
+            if serverCamera != c.serverCamera { serverCamera = c.serverCamera }
+        default: break
+        }
         switch e.kind {
         case .joined, .spawnInfo, .setSkin, .playerIn, .playerOut, .remoteSync,
              .actorShow, .actorHide, .actorPos, .actorAngle, .animation, .animationClear, .attachedObject, .remoteShot:
@@ -381,13 +514,22 @@ final class SampSession: ObservableObject {
         }
         switch e.kind {
         case .status:
-            if !e.text.isEmpty { addChat("{A9B3D6}" + e.text) }
+            if !e.text.isEmpty { status = e.text; addChat("{A9B3D6}" + e.text) }
         case .joined:
             phase = .joined
+            serverName = SampText.stripColors(e.text).trimmingCharacters(in: .whitespaces)
+            // versi yang diterima diingat: 1 = 0.3.DL, 0 = 0.3.7 setelah 0.3.DL ditolak (2 = belum dicoba)
+            if e.b != 2 { ServerMemory.set("dl_servers", server.key, e.b == 1) }
+            if options.pcMode == 0 { ServerMemory.set("pc_servers", server.key, e.style == 1) }
             addChat("{39E58C}Tersambung ke \(e.text.isEmpty ? server.title : e.text).")
             ScriptStore.shared.host.joined()
         case .classInfo:
             classSelect = true
+            PedLive.shared.mySkin = e.a
+            if e.x != 0 || e.y != 0 || e.z != 0 {
+                pos = (e.x, e.y, e.z, e.angle)
+                map.setMe(x: e.x, y: e.y, z: e.z, angle: e.angle)
+            }
         case .forceClass:
             classSelect = true
         case .spawnInfo:
@@ -396,6 +538,8 @@ final class SampSession: ObservableObject {
             map.setMe(x: e.x, y: e.y, z: e.z, angle: e.angle)
         case .spawn:
             classSelect = false
+            dead = false; tewas = nil
+            health = 100; armour = 0
             bridge.notifySpawned()
             phase = .spawned
             ScriptStore.shared.host.spawned()
@@ -403,6 +547,34 @@ final class SampSession: ObservableObject {
         case .setPos:
             pos = (e.x, e.y, e.z, pos.angle); hasPos = true
             map.setMe(x: e.x, y: e.y, z: e.z, angle: pos.angle)
+        case .posFindZ:
+            pos = (e.x, e.y, e.z, pos.angle); hasPos = true
+            map.setMe(x: e.x, y: e.y, z: e.z, angle: pos.angle)
+            CameraLive.shared.findZ = true
+        case .menuInit:
+            menus[e.a] = ServerMenu(e)
+            if menu?.id == e.a { menu = menus[e.a] }
+        case .menuShow:
+            menu = menus[e.a]
+        case .menuHide:
+            menu = nil
+        case .audioStream:
+            guard UserDefaults.standard.object(forKey: "server_sound") as? Bool ?? true else { break }
+            AliranSuara.shared.putar(e.text, titik: e.a == 1 ? SIMD3(e.x, e.y, e.z) : nil, jarak: e.value)
+        case .audioStop:
+            AliranSuara.shared.berhenti()
+        case .deathMessage:
+            let f = e.text.components(separatedBy: "\t")
+            guard f.count >= 4 else { break }
+            nomorKabar += 1
+            kabar.append(KabarTewas(id: nomorKabar, pembunuh: e.a < 0 ? "" : f[0], korban: f[1],
+                                    warnaPembunuh: UInt32(f[2], radix: 16) ?? 0xFFFFFFFF, warnaKorban: UInt32(f[3], radix: 16) ?? 0xFFFFFFFF,
+                                    senjata: e.style, sampai: Date().addingTimeInterval(12)))
+            if kabar.count > 5 { kabar.removeFirst(kabar.count - 5) }
+        case .gameRestart:
+            resetServerState()
+            phase = .joined
+            addChat("{FFC93D}Mode permainan server dimulai ulang. Tunggu sebentar...")
         case .setFacing:
             pos.angle = e.angle
             if hasPos { map.setMe(x: pos.x, y: pos.y, z: pos.z, angle: e.angle) }
@@ -426,7 +598,8 @@ final class SampSession: ObservableObject {
             guard ScriptStore.shared.host.showDialogId(Int32(e.eventId), style: Int32(style), title: &title,
                                                        button1: &b1, button2: &b2, text: &body) else { dialog = nil; break }
             style = e.style
-            dialog = DialogState(id: e.eventId, style: style, title: title as String, body: body as String,
+            nomorDialog += 1
+            dialog = DialogState(id: e.eventId, nomor: nomorDialog, style: style, title: title as String, body: body as String,
                                  button1: b1 as String, button2: b2 as String)
         case .dialogHide:
             dialog = nil
@@ -444,15 +617,16 @@ final class SampSession: ObservableObject {
         case .scores:
             scores = e.rows.map { ScoreRow(id: $0.playerId, name: $0.name, color: $0.color, score: $0.score, ping: $0.ping) }
         case .textDrawShow:
-            if let td = e.textDraw { textDraws[td.tdId] = td }
+            if let td = e.textDraw { textDraws[td.tdId] = TextDrawItem(td); periksaSpido(td.tdId, td.text) }
         case .textDrawHide:
             textDraws.removeValue(forKey: e.a)
+            periksaSpido(e.a, nil)
         case .textDrawText:
-            if let td = textDraws[e.a] {
-                td.text = e.text
-                textDraws[e.a] = td
-            }
+            textDraws[e.a]?.text = e.text
+            if textDraws[e.a] != nil { periksaSpido(e.a, e.text) }
         case .textDrawSelect:
+            // dibatalkan server: client PC tetap melapor OnPlayerClickTextDraw(INVALID_TEXT_DRAW)
+            if e.a == 0, tdSelectColor != nil { bridge.clickTextDraw(65535) }
             tdSelectColor = e.a != 0 ? e.color : nil
         case .dlInfo:
             dlModels = e.a
@@ -468,7 +642,8 @@ final class SampSession: ObservableObject {
             addChat("{FF4D6D}" + reason)
             timer?.invalidate(); timer = nil
             phase = .disconnected(reason)
-            UIApplication.shared.isIdleTimerDisabled = false
+            AliranSuara.shared.berhenti()
+            LayarNyala.lepas("main")
         default:
             break
         }

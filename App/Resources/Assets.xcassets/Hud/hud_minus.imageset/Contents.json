@@ -1,0 +1,12 @@
+{
+  "images": [
+    {
+      "filename": "hud_minus.png",
+      "idiom": "universal"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

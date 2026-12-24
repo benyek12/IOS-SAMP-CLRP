@@ -1,5 +1,16 @@
 import Foundation
 import SwiftUI
+import UIKit
+
+/// Menahan layar supaya tidak mati sendiri selama ada yang membutuhkannya (unduhan kota, sedang main).
+/// Kalau HP terkunci, iOS menghentikan aplikasi dan unduhan ikut berhenti.
+@MainActor
+enum LayarNyala {
+    private static var alasan: Set<String> = []
+    static func minta(_ a: String) { alasan.insert(a); terapkan() }
+    static func lepas(_ a: String) { alasan.remove(a); terapkan() }
+    private static func terapkan() { UIApplication.shared.isIdleTimerDisabled = !alasan.isEmpty }
+}
 
 /// Data dunia 3D yang sudah dibuka (dipakai bersama oleh tampilan 3D). Tidak diubah lagi setelah dimuat.
 final class WorldData {
@@ -57,9 +68,9 @@ final class WorldStore: ObservableObject {
         Task {
             do {
                 let p = try await GameFiles.shared.pending(Self.bigFiles + Self.smallFiles + Self.extraBig + Self.extraSmall)
-                if !self.busy && self.data == nil { self.state = .missing(download: p.download, disk: p.disk) }
+                if !self.busy && self.data == nil { self.state = .missing(download: max(0, p.download - p.partial), disk: p.disk) }
             } catch {
-                if !self.busy && self.data == nil { self.state = .failed(error.localizedDescription) }
+                if !self.busy && self.data == nil { self.state = .failed(Self.pesan(error)) }
             }
         }
     }
@@ -67,12 +78,13 @@ final class WorldStore: ObservableObject {
     func download() {
         guard !busy else { return }
         state = .downloading(0, "Menyiapkan unduhan…")
+        LayarNyala.minta("kota")
         job = Task {
+            defer { LayarNyala.lepas("kota") }
             do {
                 let files = GameFiles.shared
-                var sizes: [Int64] = []
                 let big = Self.bigFiles + Self.extraBig
-                for path in big { sizes.append(try await files.pending([path]).download) }
+                let sizes = try await Self.sizes(big)
                 let total = max(1, sizes.reduce(0, +))
                 var done: Int64 = 0
                 for (i, path) in big.enumerated() {
@@ -88,26 +100,42 @@ final class WorldStore: ObservableObject {
                 let list = Self.mapList(try await files.data("data/gta.dat"))
                 for p in list { _ = try? await files.data(p) }
                 load()
-            } catch is CancellationError {
-                refreshAfterStop()
             } catch {
-                state = .failed(error.localizedDescription)
+                if Task.isCancelled || error is CancellationError { refreshAfterStop() } else { state = .failed(Self.pesan(error)) }
             }
         }
+    }
+
+    /// Ukuran unduhan tiap file; berhenti dari awal kalau ruang di HP pasti tidak cukup.
+    private static func sizes(_ paths: [String]) async throws -> [Int64] {
+        let files = GameFiles.shared
+        var out: [Int64] = []
+        var perlu: Int64 = 0
+        var terbesar: Int64 = 0
+        for path in paths {
+            let p = try await files.pending([path])
+            out.append(p.download)
+            perlu += p.disk
+            terbesar = max(terbesar, p.download)
+        }
+        // file terkompresi disimpan sementara sampai selesai dibuka, jadi perlu ruang ekstra sebesar file terbesar
+        perlu += terbesar + (100 << 20)
+        if let ada = files.freeSpace(), ada < perlu, out.contains(where: { $0 > 0 }) { throw GameFiles.Failure.noSpace(perlu) }
+        return out
     }
 
     private var lastReport = Date.distantPast
     private func report(_ label: String, _ got: Int64, _ total: Int64) {
         guard case .downloading = state, Date().timeIntervalSince(lastReport) > 0.25 else { return }
         lastReport = Date()
-        state = .downloading(min(Double(got) / Double(total), 0.99), "\(label) · \(Self.mb(got)) / \(Self.mb(total))")
+        state = .downloading(min(Double(got) / Double(total), 0.99), "\(label), \(Self.mb(got)) dari \(Self.mb(total))")
     }
 
     private var lastExtraReport = Date.distantPast
     private func reportExtra(_ label: String, _ got: Int64, _ total: Int64) {
         guard case .downloading = extra, Date().timeIntervalSince(lastExtraReport) > 0.25 else { return }
         lastExtraReport = Date()
-        extra = .downloading(min(Double(got) / Double(total), 0.99), "\(label) · \(Self.mb(got)) / \(Self.mb(total))")
+        extra = .downloading(min(Double(got) / Double(total), 0.99), "\(label), \(Self.mb(got)) dari \(Self.mb(total))")
     }
 
     nonisolated static func label(_ path: String) -> String {
@@ -130,10 +158,10 @@ final class WorldStore: ObservableObject {
             do {
                 let p = try await files.pending(Self.extraBig + Self.extraSmall)
                 if case .downloading = self.extra { return }
-                self.extra = p.download > 0 ? .missing(download: p.download, disk: p.disk) : .ready
+                self.extra = p.download > 0 ? .missing(download: max(0, p.download - p.partial), disk: p.disk) : .ready
             } catch {
                 if case .downloading = self.extra { return }
-                self.extra = .failed(error.localizedDescription)
+                self.extra = .failed(Self.pesan(error))
             }
         }
     }
@@ -142,11 +170,12 @@ final class WorldStore: ObservableObject {
     func downloadExtra() {
         if case .downloading = extra { return }
         extra = .downloading(0, "Menyiapkan unduhan…")
+        LayarNyala.minta("tambahan")
         extraJob = Task {
+            defer { LayarNyala.lepas("tambahan") }
             do {
                 let files = GameFiles.shared
-                var sizes: [Int64] = []
-                for path in Self.extraBig { sizes.append(try await files.pending([path]).download) }
+                let sizes = try await Self.sizes(Self.extraBig)
                 let total = max(1, sizes.reduce(0, +))
                 var done: Int64 = 0
                 for (i, path) in Self.extraBig.enumerated() {
@@ -162,11 +191,13 @@ final class WorldStore: ObservableObject {
                 // buka ulang supaya interior dan objek ikut dimuat
                 data = nil
                 load()
-            } catch is CancellationError {
-                extra = .unknown
-                checkExtra()
             } catch {
-                extra = .failed(error.localizedDescription)
+                if Task.isCancelled || error is CancellationError {
+                    extra = .unknown
+                    checkExtra()
+                } else {
+                    extra = .failed(Self.pesan(error))
+                }
             }
         }
     }
@@ -186,9 +217,11 @@ final class WorldStore: ObservableObject {
         cancel()
         data = nil
         extra = .unknown
-        let list = Self.localMapList() ?? []
+        var list: [String] = Self.localMapList() ?? []
+        for g in [Self.bigFiles, Self.smallFiles, Self.extraBig, Self.extraSmall, SpriteStore.berkas] { list.append(contentsOf: g) }
+        let semua = list
         Task {
-            await GameFiles.shared.remove(Self.bigFiles + Self.smallFiles + Self.extraBig + Self.extraSmall + list)
+            await GameFiles.shared.remove(semua)
             self.state = .unknown
             self.refresh()
         }
@@ -205,7 +238,10 @@ final class WorldStore: ObservableObject {
             let result = Self.open()
             await MainActor.run {
                 switch result {
-                case .success(let d): self.data = d; self.state = .ready; self.checkExtra()
+                case .success(let d):
+                    self.data = d; self.state = .ready
+                    self.checkExtra()
+                    SpriteStore.shared.siapkan()
                 case .failure(let e): self.state = .failed(e.message)
                 }
             }
@@ -280,6 +316,17 @@ final class WorldStore: ObservableObject {
     nonisolated static func localMapList() -> [String]? {
         guard let u = GameFiles.shared.installedLocally("data/gta.dat"), let d = try? Data(contentsOf: u) else { return nil }
         return mapList(d)
+    }
+
+    /// Pesan galat yang bisa ditindaklanjuti pemain.
+    nonisolated static func pesan(_ e: Error) -> String {
+        guard let u = e as? URLError else { return e.localizedDescription }
+        switch u.code {
+        case .notConnectedToInternet, .dataNotAllowed: return "Tidak ada internet. Sambungkan dulu, lalu lanjutkan"
+        case .timedOut, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
+            return "Internet terputus. Bagian yang sudah diunduh tetap tersimpan, ketuk untuk lanjut"
+        default: return u.localizedDescription
+        }
     }
 
     nonisolated static func mb(_ v: Int64) -> String { String(format: "%.0f MB", Double(v) / 1_048_576) }

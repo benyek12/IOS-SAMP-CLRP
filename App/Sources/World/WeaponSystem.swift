@@ -209,44 +209,16 @@ final class WeaponShooter {
             guard simd_length(SIMD2(off.x, off.y)) < 0.45, abs(off.z) < 1.0 else { continue }
             if best == nil || t < best!.t { best = (id, t, closest) }
         }
+        // terhalang dinding: peluru berhenti di dinding, bukan di pemain di baliknya
+        if let b = best {
+            let v = b.p - origin
+            let jauh = simd_length(v)
+            if jauh > 0.5, renderer.collision.rayHit(from: origin, dir: v / jauh, max: jauh - 0.4) != nil { best = nil }
+        }
         if let b = best, let p = renderer.peds.shownPos(b.id) {
             return (ShotInfo(weapon: w.current, origin: origin, hit: b.p, target: b.id, offset: b.p - p, damage: info.damage, melee: false), face)
         }
         let far = eye + d * info.range
         return (ShotInfo(weapon: w.current, origin: origin, hit: far, target: -1, offset: .zero, damage: 0, melee: false), face)
-    }
-}
-
-/// Tombol senjata (ganti senjata, peluru) dan TEMBAK di kanan layar.
-struct WeaponButtons: View {
-    @ObservedObject private var w = WeaponLive.shared
-    @ObservedObject private var vehicle = VehicleLive.shared
-    @State private var holding = false
-
-    var body: some View {
-        if !vehicle.inside {
-            HStack(spacing: 12) {
-                Button { w.cycle() } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: w.current == 0 ? "hand.raised.fill" : "scope").font(.system(size: 17, weight: .bold))
-                        Text(WeaponInfo.get(w.current).name).font(BenyekFont.condensed(10)).lineLimit(1).minimumScaleFactor(0.6)
-                        if WeaponInfo.get(w.current).gun { Text("\(w.ammo)").font(BenyekFont.condensed(11)) }
-                    }
-                    .foregroundColor(.white)
-                    .frame(width: 70, height: 62)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Neon.glass))
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Neon.edge, lineWidth: 1.2))
-                }
-                .buttonStyle(.plain)
-                Text(WeaponInfo.get(w.current).gun ? "TEMBAK" : "PUKUL").font(BenyekFont.condensed(13)).foregroundColor(.white)
-                    .frame(width: 66, height: 66)
-                    .background(Circle().fill(Neon.glass).overlay(Circle().fill(Neon.buttonFill).opacity(holding ? 1 : 0)))
-                    .overlay(Circle().stroke(Neon.magenta, lineWidth: 1.4))
-                    .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { _ in if !holding { holding = true; w.firing = true } }
-                        .onEnded { _ in holding = false; w.firing = false })
-            }
-            .onDisappear { w.firing = false }
-        }
     }
 }

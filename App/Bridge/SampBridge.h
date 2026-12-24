@@ -86,6 +86,28 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
     // ---- kendaraan lanjutan ----
     SampEventKindVehicleDamage,   // a = kendaraan, eventId = panel, style = pintu, b = lampu, color = ban
     SampEventKindVehicleLights,   // a = kendaraan, b = lampu (0/1/-1), eventId = sirene
+    // ---- kamera, menonton, dan kendali pemain ----
+    SampEventKindControllable,    // a = 1 bisa bergerak, 0 dibekukan
+    SampEventKindSpectate,        // a = 1 mulai menonton, 0 berhenti
+    SampEventKindSpecTarget,      // pos = posisi target, angle = arah hadap (-1 tidak ada)
+    SampEventKindSpecSwitch,      // a = 1 pemain / 2 kendaraan, eventId = target
+    SampEventKindCameraPos,       // pos
+    SampEventKindCameraLookAt,    // pos, a = 1 halus / 2 langsung
+    SampEventKindCameraInterp,    // a = 1 posisi kamera / 0 titik dilihat, pos = dari, target = ke, b = ms
+    SampEventKindCameraBehind,
+    SampEventKindCameraAttachObject, // a = id objek
+    // ---- menu server (CreateMenu) ----
+    SampEventKindMenuInit,        // a = id, b = kolom, title, pos, target = lebar kolom, button1/2 = judul kolom,
+                                  // text = baris (\n) dan kolom (\t), ints = baris aktif
+    SampEventKindMenuShow,        // a = id
+    SampEventKindMenuHide,        // a = id
+    // ---- suara & lain-lain ----
+    SampEventKindAudioStream,     // text = alamat, pos, value = jarak, a = 1 pakai posisi
+    SampEventKindAudioStop,
+    SampEventKindPosFindZ,        // pos (z dicari dari tanah)
+    SampEventKindDeathMessage,    // a = pembunuh (-1), b = korban, style = senjata, text = "nama\tnama\tRRGGBBAA\tRRGGBBAA"
+    SampEventKindGameRestart,
+    SampEventKindBulletHitCar,    // a = penembak, b = senjata, eventId = kendaraan
 };
 
 /// Material objek (SetObjectMaterial): ganti tekstur bagian ke-index dengan tekstur dari txd lain.
@@ -157,6 +179,7 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
 @property (nonatomic, copy) NSString *button1;
 @property (nonatomic, copy) NSString *button2;
 @property (nonatomic, copy) NSArray<SampScoreRow *> *rows;
+@property (nonatomic, copy) NSArray<NSNumber *> *ints;
 @property (nonatomic, strong, nullable) SampTextDraw *textDraw;
 @end
 
@@ -178,7 +201,10 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
              nickname:(NSString *)nickname
              password:(NSString *)password
            pcIdentity:(BOOL)pcIdentity
-             dlModels:(BOOL)dlModels;
+               pcAuto:(BOOL)pcAuto
+             pcSerial:(NSString *)pcSerial
+             dlModels:(BOOL)dlModels
+             dlPrefer:(BOOL)dlPrefer;
 - (void)stop;
 /// Model custom 0.3.DL: berkas (jenis 1 dff, 2 txd) dengan crc ini sudah ada di HP.
 + (void)dlMarkHave:(uint32_t)crc kind:(NSInteger)kind;
@@ -203,9 +229,16 @@ typedef NS_ENUM(NSInteger, SampEventKind) {
 - (void)requestScores;
 - (void)clickTextDraw:(NSInteger)tdId;
 - (void)pressKeys:(NSInteger)keys extra:(NSInteger)extra;
-/// Posisi diam pemain (tanpa engine 3D: pemain berdiri di titik spawn / SetPlayerPos terakhir).
+/// Menu server: pilih baris / tutup.
+- (void)menuSelect:(NSInteger)row;
+- (void)menuQuit;
+/// OnPlayerClickPlayer (ketuk nama di daftar pemain).
+- (void)clickPlayer:(NSInteger)playerId;
+/// Posisi kamera saat menonton (sinkron penonton). valid = NO: pakai posisi target.
+- (void)spectatorCameraX:(float)x y:(float)y z:(float)z valid:(BOOL)valid;
 /// Tanda peta (OnPlayerClickMap).
 - (void)clickMapX:(float)x y:(float)y z:(float)z;
+/// Posisi diam pemain (berdiri di titik spawn / SetPlayerPos terakhir).
 - (void)updateFootX:(float)x y:(float)y z:(float)z angle:(float)angle health:(NSInteger)health armour:(NSInteger)armour;
 /// Posisi dari pemain yang berjalan di dunia 3D: kecepatan (satuan GTA per frame), tombol, dan analog.
 - (void)moveFootX:(float)x y:(float)y z:(float)z angle:(float)angle health:(NSInteger)health armour:(NSInteger)armour

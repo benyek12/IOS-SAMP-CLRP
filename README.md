@@ -1,6 +1,6 @@
 # SAMP CLRP untuk iOS
 
-Client SA-MP buatan sendiri untuk iPhone dan iPad, tema dan alur disamakan dengan SAMP CLRP Android.
+Client SA-MP buatan sendiri untuk iPhone dan iPad (iOS 15 ke atas), tampilan "komik" dan alurnya disamakan dengan SAMP CLRP Android 0.44.
 Server utama City Lights Roleplay (SA-MP 0.3.7). Bisa juga menyambung ke server open.mp dan 0.3.DL.
 
 **SAMP CLRP · BY BENYEK SAMP**
@@ -9,28 +9,33 @@ Server utama City Lights Roleplay (SA-MP 0.3.7). Bisa juga menyambung ke server 
 
 | Bagian | Isi |
 | --- | --- |
-| `App/Sources` | Aplikasi SwiftUI: beranda, server, mod, pengaturan, layar main, menu jeda |
+| `App/Sources` | Aplikasi SwiftUI: beranda, server, mod, pengaturan. `Komik.swift` dan `Theme.swift` berisi komponen tampilan |
+| `App/Sources/Game` | Tampilan saat bermain: layar loading, HUD, chat, tombol, menu jeda |
+| `App/Sources/World` | Dunia 3D (SceneKit): kota, tabrakan, pemain, kendaraan, senjata, objek server |
 | `App/Bridge` | Jembatan Objective-C++ ke kode jaringan C++ dan query server UDP |
-| `App/Resources` | Logo City Lights, ikon, latar kota, font (OFL) |
-| `Vendor/benyek-net` | Kode jaringan SA-MP dari client Android (MIT, commit 37a298e), tanpa perubahan, plus `platform_ios.cpp` |
+| `App/Resources` | Logo City Lights, ikon, karakter tim, tombol HUD, font (OFL) |
+| `Vendor/benyek-net` | Kode jaringan SA-MP dari client Android (MIT, 0.44.0 commit 444ea34). Tambahan iOS hanya `setInVehicle` di `samp_client` dan `platform_ios.cpp` |
 | `.github/workflows/build-ipa.yml` | Build IPA tanpa tanda tangan di runner macOS |
 
 ## Yang sudah ada
 
-- Sambung ke server SA-MP 0.3.7, open.mp, dan 0.3.DL (protokol RakNet sendiri, bukan kode SA-MP asli).
-- Chat berwarna `{RRGGBB}`, perintah `/`, dialog semua gaya (pesan, isian, daftar, kata sandi, daftar tab).
-- Textdraw dari server (kanvas 640x448), gametext, pilih textdraw yang bisa diklik.
-- Pilih karakter (kiri, kanan, spawn), HUD uang, darah, armor, wanted, jam server.
-- Papan pemain (TAB), tombol aksi Y, N, H, F, ALT, 2, TAB.
-- Menu jeda bertema neon, log koneksi.
+- Sambung ke server SA-MP 0.3.7, open.mp, dan 0.3.DL (protokol RakNet sendiri, bukan kode SA-MP asli). Kalau server menolak client HP, sambungan diulang sebagai client PC.
+- Dunia 3D: kota San Andreas, interior, pemain lain, kendaraan, objek server, dan model custom 0.3.DL. Berkas kota diunduh sekali dari Beranda (sekitar 310 MB, butuh ruang sekitar 620 MB) dan bisa dilanjutkan kalau terputus.
+- Jalan kaki, menyetir, terbang, menembak, kamera server, dan mode menonton.
+- Chat berwarna `{RRGGBB}`, perintah `/`, dialog semua gaya (pesan, isian, daftar, kata sandi, daftar tab), menu server, gametext, dan kabar tewas.
+- Textdraw dari server (kanvas 640x448) termasuk gambar sprite dan pilihan yang bisa diketuk.
+- Tombol SA-MP: TAB, ALT, F, H, Y, N, G, C, 2. Spidometer, radar, dan peta penuh.
 - Daftar server: CLRP bawaan, favorit, dan daftar internet open.mp dengan info pemain dan ping.
-- Tab Mod: unduh berkas lewat aplikasi, hanya berkas yang berubah (dibandingkan sha256), dan katalog mod CLRP.
+- Skrip Lua (`.lua`) lewat interpreter Lua 5.4, dengan sebagian API MoonLoader dan SAMP.Lua.
 - Cek update dari `update.json` dan tombol ke halaman `comun.benyekroblox.my.id/samp`.
+
+Tanpa berkas kota, aplikasi tetap bisa masuk server, tapi hanya menampilkan peta, chat, dan dialog.
 
 ## Batasan iOS
 
-- **Belum ada dunia 3D GTA.** Client Android memakai engine GTA SA (`libGTASA.so`) yang ditambal saat berjalan. iOS melarang JIT dan penambalan kode, dan engine itu milik Rockstar, jadi tidak bisa dibawa. Akibatnya skin dan objek custom 0.3.DL belum bisa digambar; datanya tetap diterima dari server.
-- **CLEO dan MonetLoader tidak bisa.** Keduanya memuat kode mesin saat berjalan, yang ditolak iOS. Gantinya: skrip Lua lewat interpreter (tanpa JIT) direncanakan untuk versi berikutnya.
+- **Mesin game bukan GTA SA asli.** Client Android memakai `libGTASA.so` yang ditambal saat berjalan. iOS melarang JIT dan penambalan kode, jadi dunia 3D di sini digambar sendiri dan tidak sama persis dengan Android.
+- **Paket mod Android tidak bisa dipasang.** Paket itu dibuat untuk mesin GTA SA.
+- **CLEO, MonetLoader, dan skrip `.luac` tidak bisa.** Semuanya memuat kode mesin atau bytecode LuaJIT.
 
 ## Build
 
@@ -65,4 +70,4 @@ Kalau `build` lebih besar dari build terpasang, beranda menampilkan kartu update
 { "packs": [ { "id": "clrp", "files": [ { "path": "data/a.txt", "url": "https://...", "size": 123, "sha256": "..." } ] } ] }
 ```
 
-Berkas disimpan di folder Dokumen aplikasi, `content/`.
+Berkas disimpan di folder Dokumen aplikasi, `content/`. Selama `content.json` ini belum ada di server, kartu unduhannya disembunyikan di tab Mod.

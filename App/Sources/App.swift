@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct SAMPCLRPApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var settings = AppSettings()
     @StateObject private var session = SampSession()
     @StateObject private var updates = UpdateChecker()

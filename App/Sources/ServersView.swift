@@ -40,124 +40,132 @@ enum InternetList {
     }
 }
 
+/// Daftar server komik: Madam di kepala halaman, tab Resmi / Internet / Favorit, dan lembar detail.
 struct ServersView: View {
     @EnvironmentObject var settings: AppSettings
     var play: () -> Void
     @State private var mode = 0
-    @State private var addText = ""
     @State private var internet: [InternetServer] = []
     @State private var internetError: String?
     @State private var loadingInternet = false
     @State private var search = ""
+    @State private var adaPemain = true
     @State private var live: [String: ServerLive] = [:]
+    @State private var detail: ServerEntry?
+    @State private var tambah = false
+    @State private var mainkan = false
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                NeonHero(systemImage: "server.rack", title: "Server", subtitle: "SA-MP 0.3.7, open.mp, dan 0.3.DL")
-                Picker("", selection: $mode) {
-                    Text("Favorit").tag(0)
-                    Text("Internet").tag(1)
+            LazyVStack(alignment: .leading, spacing: 12) {
+                KepalaKomik(judul: "Server", ket: "Madam jaga semua yang masuk kota", karakter: "tim_madam", latar: "k_r_madam", ukuran: 48)
+                    .padding(.horizontal, -16)
+                HStack(spacing: 8) {
+                    NeonChips(options: ["Resmi", "Internet", "Favorit"], selected: mode, tinggi: 46) { mode = $0 }
+                    TombolKecil(label: "", ikon: "arrow.clockwise") { Task { await segarkan() } }
+                        .accessibilityLabel("Muat ulang daftar")
                 }
-                .pickerStyle(.segmented)
-                if mode == 0 { favorites } else { internetList }
-            }
-            .padding(18)
-        }
-        .task { await refreshLive() }
-    }
-
-    private var favorites: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(settings.allServers) { s in row(s) }
-            NeonCard(glow: 0.3) {
-                Eyebrow(text: "Tambah server")
-                NeonTextField(placeholder: "ip:port, contoh 31.58.143.45:7777", text: $addText)
-                NeonOutlineButton(title: "TAMBAH KE FAVORIT", systemImage: "plus") {
-                    if let s = ServerEntry.parse(addText) {
-                        settings.addFavorite(s)
-                        addText = ""
-                        Task { await refreshLive() }
-                    }
+                switch mode {
+                case 0: resmi
+                case 1: daftarInternet
+                default: favorit
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity)
+        }
+        .ignoresSafeArea(edges: .top)
+        .task(id: mode) {
+            if mode == 1 { if internet.isEmpty { await muatInternet() } } else { await refreshLive() }
+        }
+        .sheet(item: $detail, onDismiss: { if mainkan { mainkan = false; play() } }) { s in
+            ServerDetailSheet(server: s, awal: live[s.key]) { settings.pilih(s); mainkan = true; detail = nil }
+                .environmentObject(settings)
+        }
+        .sheet(isPresented: $tambah, onDismiss: { Task { await refreshLive() } }) { AddServerSheet().environmentObject(settings) }
+    }
+
+    // MARK: isi tab
+
+    private var resmi: some View {
+        baris(ServerEntry.cityLights)
+    }
+
+    @ViewBuilder private var favorit: some View {
+        let list = settings.favorites.filter { $0.key != ServerEntry.cityLights.key }
+        if list.isEmpty {
+            Text("Belum ada favorit. Tambahkan alamat server, atau buka tab Internet lalu ketuk bintang di detail server.")
+                .font(.system(size: 14)).foregroundColor(Neon.textDim).padding(.vertical, 8)
+        }
+        ForEach(list) { baris($0) }
+        NeonOutlineButton(title: "Tambah server", systemImage: "plus") { tambah = true }
+    }
+
+    @ViewBuilder private var daftarInternet: some View {
+        NeonTextField(placeholder: "Cari nama atau alamat server", text: $search)
+        let shown = tersaring
+        HStack(spacing: 10) {
+            Button { adaPemain.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: adaPemain ? "checkmark.square.fill" : "square").font(.system(size: 15, weight: .bold))
+                    Text("Hanya yang ada pemain").font(BenyekFont.condensed(17))
+                }
+                .foregroundColor(adaPemain ? Neon.cyan : Neon.textDim)
+                .frame(height: 40)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Spacer()
+            if !internet.isEmpty { Text("\(shown.count) server").font(.system(size: 13)).foregroundColor(Neon.textDim) }
+        }
+        if loadingInternet { ProgressView().tint(Neon.cyan).frame(maxWidth: .infinity).padding(.vertical, 20) }
+        if let internetError {
+            Text("Daftar server tidak bisa dimuat: \(internetError)").font(.system(size: 13)).foregroundColor(Neon.red)
+            NeonOutlineButton(title: "Coba lagi", systemImage: "arrow.clockwise") { Task { await muatInternet() } }
+        }
+        if !loadingInternet && internetError == nil && shown.isEmpty && !internet.isEmpty {
+            Text("Tidak ada server yang cocok.").font(.system(size: 14)).foregroundColor(Neon.textDim)
+        }
+        ForEach(shown.prefix(300)) { s in
+            BarisServer(server: s.entry, judul: s.hostname.isEmpty ? s.id : s.hostname,
+                        ket: "\(s.id) · \(s.gamemode)", kanan: "\(s.players)/\(s.maxPlayers)", ping: nil,
+                        gembok: s.passworded, dipilih: settings.lastServerKey == s.id) { detail = s.entry }
         }
     }
 
-    private func row(_ s: ServerEntry) -> some View {
+    private var tersaring: [InternetServer] {
+        internet.filter { s in
+            (!adaPemain || s.players > 0) &&
+            (search.isEmpty || s.hostname.localizedCaseInsensitiveContains(search) || s.id.contains(search))
+        }
+    }
+
+    private func baris(_ s: ServerEntry) -> some View {
         let l = live[s.key]
-        let selected = settings.lastServerKey == s.key
-        return Button {
-            settings.lastServerKey = s.key
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundColor(selected ? Neon.cyan : Neon.textDim).font(.system(size: 20))
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        if s.official { Image(systemName: "star.fill").foregroundColor(Neon.magenta).font(.system(size: 11)) }
-                        Text(l?.hostname.isEmpty == false ? l!.hostname : s.title)
-                            .font(BenyekFont.condensed(17)).foregroundColor(Neon.text).lineLimit(1)
-                    }
-                    Text(s.key).font(.system(size: 11, design: .monospaced)).foregroundColor(Neon.textDim)
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 3) {
-                    Text(l.map { $0.ok ? "\($0.players)/\($0.maxPlayers)" : "offline" } ?? "...")
-                        .font(BenyekFont.condensed(15)).foregroundColor(l?.ok == true ? Neon.green : Neon.textDim)
-                    if let l, l.ok { Text("\(l.ping) ms").font(.system(size: 11)).foregroundColor(Neon.textDim) }
-                }
-            }
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 18).fill(selected ? Neon.inner : Neon.glassSoft))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(selected ? AnyShapeStyle(Neon.edge) : AnyShapeStyle(Neon.line), lineWidth: 1.2))
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button { settings.lastServerKey = s.key; play() } label: { Label("Main di server ini", systemImage: "play.fill") }
-            if !s.official {
-                Button(role: .destructive) { settings.removeFavorite(s) } label: { Label("Hapus dari favorit", systemImage: "trash") }
-            }
-        }
+        let nama = s.official ? s.title : ((l?.hostname.isEmpty == false ? l?.hostname : nil) ?? s.title)
+        let ket: String
+        if let l, l.ok { ket = l.gamemode.isEmpty ? s.key : "\(s.key) · \(l.gamemode)" } else { ket = s.key }
+        let status = l == nil ? "Menghubungi server…" : (l?.ok == true ? nil : "Offline")
+        return BarisServer(server: s, judul: nama, ket: ket, kanan: (l?.ok == true) ? "\(l?.players ?? 0)/\(l?.maxPlayers ?? 0)" : nil,
+                           ping: (l?.ok == true) ? l?.ping : nil, status: status, gembok: l?.passworded == true,
+                           dipilih: settings.lastServerKey == s.key) { detail = s }
     }
 
-    private var internetList: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            NeonTextField(placeholder: "Cari nama server", text: $search)
-            if loadingInternet { ProgressView().tint(Neon.cyan).frame(maxWidth: .infinity) }
-            if let internetError {
-                Text("Daftar server tidak bisa dimuat: \(internetError)").font(.footnote).foregroundColor(Neon.red)
-            }
-            let shown = internet.filter { search.isEmpty || $0.hostname.localizedCaseInsensitiveContains(search) || $0.id.contains(search) }
-            ForEach(shown.prefix(150)) { s in
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            if s.passworded { Image(systemName: "lock.fill").font(.system(size: 10)).foregroundColor(Neon.textDim) }
-                            if s.omp { Text("open.mp").font(.system(size: 9, weight: .bold)).foregroundColor(Neon.cyan) }
-                            Text(s.hostname.isEmpty ? s.id : s.hostname).font(BenyekFont.condensed(15)).foregroundColor(Neon.text).lineLimit(1)
-                        }
-                        Text("\(s.id) · \(s.gamemode)").font(.system(size: 10)).foregroundColor(Neon.textDim).lineLimit(1)
-                    }
-                    Spacer()
-                    Text("\(s.players)/\(s.maxPlayers)").font(BenyekFont.condensed(14)).foregroundColor(Neon.green)
-                    Button { settings.addFavorite(s.entry) } label: {
-                        Image(systemName: settings.allServers.contains { $0.key == s.id } ? "star.fill" : "star")
-                            .foregroundColor(Neon.magenta)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Neon.glassSoft))
-                .onTapGesture { settings.addFavorite(s.entry); settings.lastServerKey = s.id }
-            }
+    // MARK: data
+
+    private func segarkan() async {
+        if mode == 1 { await muatInternet() } else { live = [:]; await refreshLive() }
+    }
+
+    private func muatInternet() async {
+        guard !loadingInternet else { return }
+        loadingInternet = true
+        do { internet = try await InternetList.load(); internetError = nil } catch {
+            if !Task.isCancelled { internetError = WorldStore.pesan(error) }
         }
-        .task {
-            guard internet.isEmpty else { return }
-            loadingInternet = true
-            do { internet = try await InternetList.load(); internetError = nil } catch { internetError = error.localizedDescription }
-            loadingInternet = false
-        }
+        loadingInternet = false
     }
 
     private func refreshLive() async {
@@ -166,6 +174,143 @@ struct ServersView: View {
                 group.addTask { (s.key, await ServerQuery.query(s)) }
             }
             for await (k, v) in group { live[k] = v }
+        }
+    }
+}
+
+/// Satu baris server. Server resmi berlatar oranye bergaris emas; yang dipilih bergaris cyan.
+struct BarisServer: View {
+    var server: ServerEntry
+    var judul: String
+    var ket: String
+    var kanan: String?
+    var ping: Int?
+    var status: String? = nil
+    var gembok = false
+    var dipilih: Bool
+    var aksi: () -> Void
+
+    var body: some View {
+        Button(action: aksi) {
+            HStack(spacing: 12) {
+                if server.official {
+                    Image("ClrpRound").resizable().scaledToFit().frame(width: 46, height: 46)
+                } else {
+                    Image(systemName: gembok ? "lock.fill" : "gamecontroller.fill").font(.system(size: 17, weight: .bold)).foregroundColor(Neon.cyan)
+                        .frame(width: 42, height: 42).background(Sudut(r: 12).fill(Neon.inner))
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(judul).font(BenyekFont.condensed(20)).foregroundColor(Neon.text).lineLimit(server.official ? 1 : 2).minimumScaleFactor(0.8)
+                    Text(ket).font(.system(size: 12)).foregroundColor(Neon.textDim).lineLimit(1)
+                    if let status { Text(status).font(.system(size: 12)).foregroundColor(status == "Offline" ? Neon.red : Neon.textDim) }
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: 3) {
+                    if let kanan { Text(kanan).font(BenyekFont.condensed(19)).foregroundColor(Komik.emas) }
+                    if let ping { Text("\(ping) ms").font(.system(size: 12)).foregroundColor(ping < 120 ? Neon.green : Neon.textDim) }
+                }
+            }
+            .padding(14)
+            .frame(minHeight: 72)
+            .background(Sudut(r: 16).fill(latar))
+            .overlay(Sudut(r: 16).stroke(dipilih ? Neon.cyan : (server.official ? Komik.emas : Neon.edgeSoft), lineWidth: dipilih || server.official ? 2 : 1.2))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(GayaTekan())
+    }
+
+    private var latar: LinearGradient {
+        server.official
+            ? LinearGradient(stops: [.init(color: Komik.navy, location: 0.4), .init(color: Color(hex: 0x5B2B16), location: 1)], startPoint: .leading, endPoint: .trailing)
+            : LinearGradient(colors: [Komik.navy, Komik.navy], startPoint: .leading, endPoint: .trailing)
+    }
+}
+
+/// Detail satu server: status, isi, nickname, tombol masuk, favorit.
+struct ServerDetailSheet: View {
+    @EnvironmentObject var settings: AppSettings
+    @Environment(\.dismiss) private var dismiss
+    var server: ServerEntry
+    var awal: ServerLive?
+    var masuk: () -> Void
+    @State private var live: ServerLive?
+
+    var body: some View {
+        let l = live ?? awal
+        let favorit = settings.favorites.contains { $0.key == server.key }
+        LembarKomik(judul: server.official ? "City Lights" : "Detail server", ket: "Cek dulu sebelum masuk", karakter: "tim_madam", latar: "k_r_madam") {
+            Text((l?.hostname.isEmpty == false ? l?.hostname : nil) ?? server.title)
+                .font(BenyekFont.condensed(24)).foregroundColor(Neon.text)
+            HStack(spacing: 8) {
+                Circle().fill(l == nil ? Neon.textDim : (l?.ok == true ? Neon.green : Neon.red)).frame(width: 10, height: 10)
+                Text(l == nil ? "Menghubungi server…" : (l?.ok == true ? "Online" : "Offline atau tidak menjawab"))
+                    .font(BenyekFont.condensed(18)).foregroundColor(Neon.text)
+                if l?.passworded == true { Label("Berpassword", systemImage: "lock.fill").font(.system(size: 12)).foregroundColor(Komik.emas) }
+            }
+            NeonCard(radius: 14, padding: 14, garis: Neon.edgeSoft) {
+                isi("Alamat", server.key)
+                if let l, l.ok {
+                    isi("Pemain", "\(l.players)/\(l.maxPlayers)")
+                    isi("Ping", "\(l.ping) ms")
+                    if !l.gamemode.isEmpty { isi("Mode", l.gamemode) }
+                    if !l.language.isEmpty { isi("Bahasa", l.language) }
+                }
+            }
+            Eyebrow(text: "Nama karakter")
+            NeonTextField(placeholder: "Nama_Karakter", text: $settings.nickname, salah: !settings.nickname.isEmpty && !settings.nicknameValid)
+            if !settings.nicknameValid { Text(AppSettings.aturanNama).font(.system(size: 13)).foregroundColor(Neon.textDim) }
+            NeonButton(title: "Masuk", systemImage: "play.fill", enabled: settings.nicknameValid, tinggi: 60, action: masuk)
+            if !server.official {
+                if favorit {
+                    NeonOutlineButton(title: "Hapus dari favorit", systemImage: "star.slash") { settings.removeFavorite(server); dismiss() }
+                } else {
+                    NeonOutlineButton(title: "Simpan ke favorit", systemImage: "star") {
+                        var s = server
+                        if s.name.isEmpty, let h = l?.hostname { s.name = h }
+                        settings.addFavorite(s)
+                    }
+                }
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                let r = await ServerQuery.query(server)
+                if Task.isCancelled { return }
+                if r.ok || live?.ok != true { live = r }
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+            }
+        }
+    }
+
+    private func isi(_ k: String, _ v: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(k).font(.system(size: 13)).foregroundColor(Neon.textDim).frame(width: 74, alignment: .leading)
+            Text(v).font(.system(size: 15, weight: .semibold)).foregroundColor(Neon.text).textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+struct AddServerSheet: View {
+    @EnvironmentObject var settings: AppSettings
+    @Environment(\.dismiss) private var dismiss
+    @State private var alamat = ""
+    @State private var nama = ""
+
+    var body: some View {
+        let s = ServerEntry.parse(alamat)
+        LembarKomik(judul: "Tambah server", ket: "Simpan alamat server lain", karakter: "tim_madam", latar: "k_r_madam") {
+            Eyebrow(text: "Alamat")
+            NeonTextField(placeholder: "contoh 31.58.143.45:7777", text: $alamat, salah: !alamat.isEmpty && s == nil)
+            Eyebrow(text: "Nama (boleh kosong)")
+            NeonTextField(placeholder: "Nama server", text: $nama)
+            NeonButton(title: "Simpan", enabled: s != nil) {
+                guard var s else { return }
+                s.name = nama.trimmingCharacters(in: .whitespaces)
+                settings.addFavorite(s)
+                dismiss()
+            }
         }
     }
 }

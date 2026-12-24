@@ -64,6 +64,13 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<!-- Model custom 0.3.DL dan radio dari server SA-MP hampir selalu beralamat http:// biasa. Tanpa ini iOS
+	     memblokir unduhannya. Layanan milik CLRP sendiri tetap memakai https. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Dipakai untuk menyambung ke server SA-MP di jaringan lokal.</string>
 </dict>

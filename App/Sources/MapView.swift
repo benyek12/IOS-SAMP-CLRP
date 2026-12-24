@@ -140,8 +140,8 @@ struct RadarView: View {
                 .offset(y: -diameter / 2)
         }
         .frame(width: diameter, height: diameter)
-        .overlay(Circle().stroke(Neon.edge, lineWidth: 2))
-        .neonGlow(radius: diameter / 2, strength: 0.6)
+        .overlay(Circle().stroke(Neon.cyan, lineWidth: 2.5))
+        .overlay(Circle().stroke(Komik.tinta, lineWidth: 2).padding(-2.2))
         .onAppear { assets.load() }
     }
 
@@ -201,12 +201,9 @@ struct FullMapView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Button { dismiss() } label: {
-                Image(systemName: "chevron.left").font(.system(size: 16, weight: .bold)).foregroundColor(.white)
-                    .frame(width: 40, height: 40).background(Circle().fill(Neon.buttonFill))
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text("PETA").font(BenyekFont.condensedItalic(24)).foregroundColor(Neon.text)
+            TombolKunci(label: "Kembali", ikon: "chevron.left", sisi: 44) { dismiss() }
+            VStack(alignment: .leading, spacing: 0) {
+                Text("PETA SAN ANDREAS ").font(BenyekFont.condensedItalic(25)).foregroundColor(Neon.text)
                 Text(here).font(.system(size: 12)).foregroundColor(Neon.textDim).lineLimit(1)
             }
             Spacer()
@@ -220,13 +217,13 @@ struct FullMapView: View {
         case .loading(let t):
             HStack(spacing: 8) { ProgressView().tint(Neon.cyan); Text(t) }
                 .font(.system(size: 13)).foregroundColor(Neon.text)
-                .padding(12).background(Capsule().fill(Neon.glass))
+                .padding(12).padding(.horizontal, 6).background(Miring(k: 8).fill(Neon.glass))
         case .failed(let err):
             VStack(spacing: 8) {
                 Text("Peta belum bisa dimuat: \(err)").font(.system(size: 13)).foregroundColor(Neon.text).multilineTextAlignment(.center)
-                NeonOutlineButton(title: "COBA LAGI", systemImage: "arrow.clockwise") { assets.retry() }.frame(maxWidth: 220)
+                NeonOutlineButton(title: "Coba lagi", systemImage: "arrow.clockwise") { assets.retry() }.frame(maxWidth: 220)
             }
-            .padding(14).background(RoundedRectangle(cornerRadius: 16).fill(Neon.glass)).padding(.horizontal, 24)
+            .padding(18).panelGame().frame(maxWidth: 420).padding(.horizontal, 24)
         default:
             EmptyView()
         }
@@ -241,19 +238,21 @@ struct FullMapView: View {
                 Text("Ketuk peta untuk memberi tanda tujuan").font(.system(size: 12)).foregroundColor(Neon.textDim)
             }
             HStack(spacing: 10) {
-                NeonOutlineButton(title: "POSISIKU", systemImage: "location.fill") {
+                NeonOutlineButton(title: "Posisiku", systemImage: "location.fill") {
                     if let me = live.me { withAnimation { center = MapAssets.unit(me.x, me.y); zoom = max(zoom, 2.5) } }
                 }
-                NeonOutlineButton(title: "SELURUH KOTA", systemImage: "map") {
+                NeonOutlineButton(title: "Seluruh kota", systemImage: "map") {
                     withAnimation { center = CGPoint(x: 0.5, y: 0.5); zoom = 1 }
                 }
                 if live.waypoint != nil {
-                    NeonOutlineButton(title: "HAPUS TANDA", systemImage: "xmark") { live.waypoint = nil }
+                    NeonOutlineButton(title: "Hapus tanda", systemImage: "xmark") { live.waypoint = nil }
                 }
             }
         }
+        .frame(maxWidth: 560)
         .padding(14)
-        .background(LinearGradient(colors: [Neon.night.opacity(0), Neon.night.opacity(0.95)], startPoint: .top, endPoint: .bottom))
+        .frame(maxWidth: .infinity)
+        .background(LinearGradient(colors: [Neon.night.opacity(0), Neon.night.opacity(0.95)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
     }
 
     private func targetLine(_ t: MapLive.Point, from me: MapLive.Me) -> String {

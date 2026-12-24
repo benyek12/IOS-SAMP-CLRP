@@ -239,6 +239,45 @@ final class WorldCollision {
         }
     }
 
+    /// Jarak dinding/tanah pertama yang kena garis dari `o` ke arah `d` (panjang 1), nil kalau bebas.
+    func rayHit(from o: SIMD3<Float>, dir d: SIMD3<Float>, max far: Float) -> Float? {
+        guard far > 0.01 else { return nil }
+        var best = far
+        var hit = false
+        var seenBucket = Set<Int64>()
+        let step = CollisionCell.bucket * 0.45
+        var t: Float = 0
+        while true {
+            let q = o + d * min(t, far)
+            let k = CollisionCell.key(q.x, q.y)
+            if seenBucket.insert(k).inserted {
+                for cell in allCells {
+                    guard let list = cell.buckets[k] else { continue }
+                    for i in list {
+                        let tri = cell.tris[Int(i)]
+                        // Moller-Trumbore
+                        let e1 = tri.b - tri.a, e2 = tri.c - tri.a
+                        let h = simd_cross(d, e2)
+                        let det = simd_dot(e1, h)
+                        if abs(det) < 1e-7 { continue }
+                        let inv = 1 / det
+                        let s = o - tri.a
+                        let u = simd_dot(s, h) * inv
+                        if u < 0 || u > 1 { continue }
+                        let qv = simd_cross(s, e1)
+                        let v = simd_dot(d, qv) * inv
+                        if v < 0 || u + v > 1 { continue }
+                        let w = simd_dot(e2, qv) * inv
+                        if w > 0.02 && w < best { best = w; hit = true }
+                    }
+                }
+            }
+            if t >= far || (hit && t > best + CollisionCell.bucket) { break }
+            t += step
+        }
+        return hit ? best : nil
+    }
+
     /// Titik terdekat pada segitiga (Ericson, Real-Time Collision Detection).
     static func closest(_ p: SIMD3<Float>, _ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>) -> SIMD3<Float> {
         let ab = b - a, ac = c - a, ap = p - a

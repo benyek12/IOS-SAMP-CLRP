@@ -598,8 +598,7 @@ final class CarController {
         if heli { return flyHeli(dt: dt, collision: collision, area: area, car: car, old: old) }
 
         let input = PlayerInput.shared
-        var stick = input.stick
-        if simd_length(stick) < 0.15 { stick = .zero }
+        let stick = input.drive
         let engineOn = car.engine != 0 && health > 250
         let throttle = engineOn ? stick.y : 0
         let brakeOnly = !engineOn && stick.y < -0.2
@@ -712,8 +711,7 @@ final class CarController {
     /// Helikopter: joystick maju/mundur dan belok, tombol NAIK/TURUN untuk ketinggian.
     private func flyHeli(dt: Float, collision: WorldCollision, area: Int32, car: VehicleLive.Car, old: SIMD3<Float>) -> CarMove {
         let input = PlayerInput.shared
-        var stick = input.stick
-        if simd_length(stick) < 0.15 { stick = .zero }
+        let stick = input.drive
         let engineOn = car.engine != 0 && health > 250
         let base = pos.z - groundOffset
         let ground = collision.ground(pos.x, pos.y, maxZ: base + 1.5) ?? (area == 0 ? -0.3 : base - 50)
@@ -766,87 +764,6 @@ final class CarController {
         let ud = input.ascend ? -128 : (input.descend ? 128 : 0)
         return CarMove(vehicleId: vehicleId, seat: 0, pos: pos, rot: rot, velocity: vel, carHealth: health, keys: keys,
                        upDown: ud, leftRight: Int(max(-128, min(128, stick.x * 128))), speed: abs(speed), steer: 0)
-    }
-}
-
-/// Tombol naik/turun kendaraan di layar game.
-struct VehicleButtons: View {
-    @ObservedObject var live = VehicleLive.shared
-
-    var body: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            if let n = live.notice {
-                Text(n).font(BenyekFont.condensed(13)).foregroundColor(.white)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Capsule().fill(Neon.glass))
-            }
-            if live.inside {
-                if live.flying {
-                    HStack(spacing: 10) {
-                        HoldButton(title: "TURUN", icon: "arrow.down") { PlayerInput.shared.descend = $0 }
-                        HoldButton(title: "NAIK", icon: "arrow.up") { PlayerInput.shared.ascend = $0 }
-                    }
-                }
-                if live.driving {
-                    HStack(spacing: 10) {
-                        HoldButton(title: "KLAKSON", icon: "speaker.wave.2.fill") { on in
-                            PlayerInput.shared.horn = on
-                            if on { HornSound.shared.start() } else { HornSound.shared.stop() }
-                        }
-                        button(live.lightsOn ? "LAMPU ON" : "LAMPU", live.lightsOn ? "lightbulb.fill" : "lightbulb") {
-                            live.myLights = !live.lightsOn
-                            live.lightsOn.toggle()
-                        }
-                    }
-                }
-                button("TURUN", "figure.walk") { live.request = .exit }
-            } else if live.near != nil {
-                HStack(spacing: 10) {
-                    button("PENUMPANG", "person.2.fill") { live.request = .enterPassenger }
-                    button("NAIK", "car.fill") { live.request = .enterDriver }
-                }
-            }
-        }
-    }
-
-    private func button(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 2) {
-                Image(systemName: icon).font(.system(size: 17, weight: .bold))
-                Text(title).font(BenyekFont.condensed(11))
-            }
-            .foregroundColor(.white)
-            .frame(width: 70, height: 58)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Neon.glass))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Neon.edge, lineWidth: 1.2))
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-/// Tombol yang aktif selama ditahan (klakson, naik, turun).
-struct HoldButton: View {
-    let title: String
-    let icon: String
-    let changed: (Bool) -> Void
-    @State private var down = false
-
-    var body: some View {
-        VStack(spacing: 2) {
-            Image(systemName: icon).font(.system(size: 17, weight: .bold))
-            Text(title).font(BenyekFont.condensed(11))
-        }
-        .foregroundColor(.white)
-        .frame(width: 70, height: 58)
-        .background(RoundedRectangle(cornerRadius: 14).fill(down ? Neon.purple.opacity(0.55) : Neon.glass))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Neon.edge, lineWidth: 1.2))
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in if !down { down = true; changed(true) } }
-                .onEnded { _ in down = false; changed(false) }
-        )
-        .onDisappear { if down { down = false; changed(false) } }
     }
 }
 

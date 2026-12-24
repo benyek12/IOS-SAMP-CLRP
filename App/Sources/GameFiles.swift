@@ -16,7 +16,7 @@ actor GameFiles {
     }
 
     enum Failure: LocalizedError {
-        case noPackage, badResponse(Int), notZip, missing(String), tooBig, inflate
+        case noPackage, badResponse(Int), notZip, missing(String), tooBig, inflate, write, noSpace(Int64)
         var errorDescription: String? {
             switch self {
             case .noPackage: return "Alamat paket game tidak ditemukan di update.json"
@@ -24,7 +24,9 @@ actor GameFiles {
             case .notZip: return "Paket game tidak bisa dibaca"
             case .missing(let p): return "\(p) tidak ada di paket game"
             case .tooBig: return "File terlalu besar"
-            case .inflate: return "File di paket rusak"
+            case .inflate: return "File yang diunduh rusak. Ketuk coba lagi"
+            case .write: return "File tidak bisa ditulis. Pastikan memori HP masih cukup, lalu coba lagi"
+            case .noSpace(let n): return "Memori HP kurang. Perlu ruang kosong sekitar \(n / 1_048_576) MB"
             }
         }
     }
@@ -86,17 +88,19 @@ actor GameFiles {
     }
 
     /// Ukuran unduhan (terkompresi) dan ukuran di HP untuk file yang belum ada atau sudah berubah.
-    func pending(_ paths: [String]) async throws -> (download: Int64, disk: Int64) {
+    /// `partial` = bagian unduhan yang sudah tersimpan dari unduhan yang terputus.
+    func pending(_ paths: [String]) async throws -> (download: Int64, disk: Int64, partial: Int64) {
         let list = try await directory()
         let crcs = loadCrcs()
-        var dl: Int64 = 0, disk: Int64 = 0
+        var dl: Int64 = 0, disk: Int64 = 0, partial: Int64 = 0
         for p in paths {
             guard let hit = list.first(where: { $0.key.caseInsensitiveCompare(p) == .orderedSame }) else { continue }
             if crcs[hit.key] == hit.value.crc, fileSize(localURL(hit.key)) == hit.value.usize { continue }
             dl += hit.value.csize
             disk += hit.value.usize
+            partial += min(hit.value.csize, max(0, fileSize(partURL(hit.key, hit.value))))
         }
-        return (dl, disk)
+        return (dl, disk, partial)
     }
 
     /// File sudah ada di HP (dicek dari CRC yang tersimpan dan ukurannya, tanpa internet).
@@ -109,8 +113,9 @@ actor GameFiles {
         return FileManager.default.fileExists(atPath: u.path) ? u : nil
     }
 
-    /// Unduh satu file besar sambil langsung dibuka (inflate) ke disk. `progress` menerima byte terkompresi
-    /// yang sudah masuk. Kalau file di HP sudah sama (CRC), tidak diunduh lagi.
+    /// Unduh satu file besar dari paket. Data terkompresi disimpan dulu di berkas `.zpart-<crc>` potongan
+    /// demi potongan, jadi unduhan yang putus (sinyal hilang, app ditutup, HP terkunci) dilanjutkan dari
+    /// situ, bukan dari nol. `progress` menerima byte terkompresi yang sudah masuk.
     func install(_ path: String, progress: @escaping @Sendable (Int64) -> Void) async throws -> URL {
         let list = try await directory()
         guard let hit = list.first(where: { $0.key.caseInsensitiveCompare(path) == .orderedSame }) else { throw Failure.missing(path) }
@@ -119,70 +124,150 @@ actor GameFiles {
         var crcs = loadCrcs()
         if crcs[name] == e.crc, fileSize(local) == e.usize { progress(e.csize); return local }
 
-        let head = try await range(e.offset, 30)
-        guard head.count >= 30, head.u32(0) == 0x04034b50 else { throw Failure.notZip }
-        let start = e.offset + 30 + Int64(head.u16(26)) + Int64(head.u16(28))
         try fm.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
+        jauhkanDariCadangan()
+        let packed = partURL(name, e)
+        buangPotonganLama(name, kecuali: packed)
+        var have = max(0, fileSize(packed))
+        if have > e.csize { try? fm.removeItem(at: packed); have = 0 }
+
+        if have < e.csize {
+            let head = try await range(e.offset, 30)
+            guard head.count >= 30, head.u32(0) == 0x04034b50 else { throw Failure.notZip }
+            let start = e.offset + 30 + Int64(head.u16(26)) + Int64(head.u16(28))
+            if !fm.fileExists(atPath: packed.path) { fm.createFile(atPath: packed.path, contents: nil) }
+            guard let h = FileHandle(forWritingAtPath: packed.path) else { throw Failure.write }
+            defer { try? h.close() }
+            _ = try h.seekToEnd()
+            progress(have)
+            var gagal = 0
+            while have < e.csize {
+                try Task.checkCancellation()
+                // tiga potongan sekaligus, ditulis berurutan
+                var potong: [(from: Int64, len: Int64)] = []
+                var p = have
+                while p < e.csize, potong.count < 3 {
+                    let n = min(Self.potongan, e.csize - p)
+                    potong.append((start + p, n))
+                    p += n
+                }
+                let batch = potong
+                let sudah = have
+                let data: [Int: Data]
+                do {
+                    data = try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+                        for (i, r) in batch.enumerated() {
+                            group.addTask { (i, try await self.range(r.from, r.len)) }
+                        }
+                        var out: [Int: Data] = [:]
+                        var masuk: Int64 = 0
+                        for try await (i, d) in group {
+                            out[i] = d
+                            masuk += Int64(d.count)
+                            progress(sudah + masuk)
+                        }
+                        return out
+                    }
+                } catch {
+                    if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+                    gagal += 1
+                    if gagal > 8 { throw error }
+                    resolved = nil
+                    progress(have)
+                    try await Task.sleep(nanoseconds: UInt64(min(10, gagal * 2)) * 1_000_000_000)
+                    continue
+                }
+                gagal = 0
+                for i in batch.indices {
+                    guard let d = data[i] else { throw Failure.inflate }
+                    do { try h.write(contentsOf: d) } catch { throw Failure.write }
+                    have += Int64(d.count)
+                }
+                progress(have)
+            }
+        }
+        progress(e.csize)
+
+        // buka (inflate) dari berkas potongan ke file jadi, lalu cocokkan CRC
         let tmp = local.appendingPathExtension("part")
         try? fm.removeItem(at: tmp)
-        fm.createFile(atPath: tmp.path, contents: nil)
-        guard let out = FileHandle(forWritingAtPath: tmp.path) else { throw Failure.inflate }
-        defer { try? out.close() }
-
-        var lastError: Error = Failure.badResponse(0)
-        for attempt in 0..<2 {
-            let r = try await resolve()
-            var req = URLRequest(url: r.url)
-            req.setValue("bytes=\(start)-\(start + e.csize - 1)", forHTTPHeaderField: "Range")
-            req.timeoutInterval = 60
-            let (bytes, resp) = try await URLSession.shared.bytes(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if code != 206 {
-                lastError = Failure.badResponse(code)
-                if attempt == 0 && (code == 403 || code == 404) { resolved = nil; continue }
-                throw lastError
-            }
-            let inflater = try StreamInflater(raw: e.method == 0)
-            var crc: UInt32 = 0xFFFFFFFF
-            var written: Int64 = 0
-            var got: Int64 = 0
-            let chunk = 1 << 18
-            var buf = [UInt8]()
-            buf.reserveCapacity(chunk)
-            func sink(_ b: UnsafeRawBufferPointer) throws {
-                crc = CRC32.update(crc, b)
-                written += Int64(b.count)
-                out.write(Data(b))
-            }
-            for try await byte in bytes {
-                buf.append(byte)
-                if buf.count == chunk {
-                    try Task.checkCancellation()
-                    try buf.withUnsafeBytes { try inflater.feed($0, final: false, sink: sink) }
-                    got += Int64(buf.count)
-                    progress(got)
-                    buf.removeAll(keepingCapacity: true)
-                }
-            }
-            try buf.withUnsafeBytes { try inflater.feed($0, final: true, sink: sink) }
-            got += Int64(buf.count)
-            progress(got)
-            guard written == e.usize, crc ^ 0xFFFFFFFF == e.crc else { throw Failure.inflate }
-            try out.close()
-            try? fm.removeItem(at: local)
-            try fm.moveItem(at: tmp, to: local)
-            crcs = loadCrcs()
-            crcs[name] = e.crc
-            saveCrcs(crcs)
-            return local
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try Self.bongkar(packed, ke: tmp, raw: e.method == 0, ukuran: e.usize, crc: e.crc)
+            }.value
+        } catch {
+            try? fm.removeItem(at: tmp)
+            // isi potongan rusak: jangan dipakai lagi. Kalau gagal menulis (memori penuh) potongan tetap disimpan.
+            if case Failure.inflate = error { try? fm.removeItem(at: packed) }
+            throw error
         }
-        throw lastError
+        try? fm.removeItem(at: local)
+        try fm.moveItem(at: tmp, to: local)
+        try? fm.removeItem(at: packed)
+        crcs = loadCrcs()
+        crcs[name] = e.crc
+        saveCrcs(crcs)
+        return local
+    }
+
+    private static let potongan: Int64 = 3 << 20
+
+    private func partURL(_ name: String, _ e: Entry) -> URL {
+        localURL(name).appendingPathExtension("zpart-" + String(e.crc, radix: 16))
+    }
+
+    /// Potongan dari versi file yang sudah diganti di paket tidak berguna lagi.
+    private func buangPotonganLama(_ name: String, kecuali: URL? = nil) {
+        let local = localURL(name)
+        let folder = local.deletingLastPathComponent()
+        let awalan = local.lastPathComponent + ".zpart-"
+        for n in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where n.hasPrefix(awalan) && n != kecuali?.lastPathComponent {
+            try? fm.removeItem(at: folder.appendingPathComponent(n))
+        }
+    }
+
+    /// File game bisa diunduh ulang, jadi tidak perlu ikut cadangan iCloud.
+    private func jauhkanDariCadangan() {
+        var u = root
+        var v = URLResourceValues()
+        v.isExcludedFromBackup = true
+        try? u.setResourceValues(v)
+    }
+
+    private static func bongkar(_ dari: URL, ke: URL, raw: Bool, ukuran: Int64, crc harus: UInt32) throws {
+        FileManager.default.createFile(atPath: ke.path, contents: nil)
+        guard let masuk = FileHandle(forReadingAtPath: dari.path), let keluar = FileHandle(forWritingAtPath: ke.path) else { throw Failure.write }
+        defer { try? masuk.close(); try? keluar.close() }
+        let inflater = try StreamInflater(raw: raw)
+        var crc: UInt32 = 0xFFFFFFFF
+        var written: Int64 = 0
+        func sink(_ b: UnsafeRawBufferPointer) throws {
+            crc = CRC32.update(crc, b)
+            written += Int64(b.count)
+            do { try keluar.write(contentsOf: Data(b)) } catch { throw Failure.write }
+        }
+        var habis = false
+        while !habis {
+            try autoreleasepool {
+                let d = try masuk.read(upToCount: 1 << 20) ?? Data()
+                habis = d.isEmpty
+                try d.withUnsafeBytes { try inflater.feed($0, final: habis, sink: sink) }
+            }
+        }
+        guard written == ukuran, crc ^ 0xFFFFFFFF == harus else { throw Failure.inflate }
+    }
+
+    /// Ruang kosong di HP (byte), nil kalau tidak bisa dibaca.
+    nonisolated func freeSpace() -> Int64? {
+        let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return try? u.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
     }
 
     /// Hapus file yang diunduh (untuk tombol HAPUS di pengaturan).
     func remove(_ paths: [String]) {
         var crcs = loadCrcs()
         for p in paths {
+            buangPotonganLama(entries?.keys.first(where: { $0.caseInsensitiveCompare(p) == .orderedSame }) ?? p)
             for k in crcs.keys where k.caseInsensitiveCompare(p) == .orderedSame {
                 try? fm.removeItem(at: localURL(k))
                 crcs[k] = nil

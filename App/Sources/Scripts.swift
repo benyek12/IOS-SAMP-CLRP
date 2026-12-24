@@ -185,12 +185,13 @@ struct ScriptButtonsView: View {
                 ForEach(store.buttons) { b in
                     Button { store.host.pressButton(b.id) } label: {
                         Text(b.label)
-                            .font(.system(size: 12, weight: .bold))
+                            .font(BenyekFont.condensed(15))
                             .lineLimit(1)
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(Capsule().fill(Color.black.opacity(0.55)))
-                            .overlay(Capsule().stroke(Neon.cyan.opacity(0.8), lineWidth: 1))
+                            .padding(.horizontal, 14).frame(height: 32)
+                            .background(Miring(k: 6).fill(Color(hex: 0x0B1030, alpha: 0.75)))
+                            .overlay(Miring(k: 6).stroke(Neon.cyan.opacity(0.8), lineWidth: 1.2))
                             .foregroundColor(Neon.text)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -205,10 +206,10 @@ struct ScriptsCard: View {
     @State private var importing = false
     @State private var message: String?
     @State private var showLog = false
+    @State private var hapus: ScriptFile?
 
     var body: some View {
-        NeonCard {
-            Eyebrow(text: "Skrip Lua")
+        NeonSection(icon: "chevron.left.forwardslash.chevron.right", title: "Skrip Lua", subtitle: "Tambahan buatan sendiri di dalam game") {
             NeonToggleRow(title: "Jalankan skrip Lua", subtitle: "Skrip aktif dimuat setiap kali masuk server", isOn: $store.enabled)
             Text("Mendukung sebagian perintah MoonLoader: sampAddChatMessage, sampSendChat, sampRegisterChatCommand, sampSendDialogResponse, wait, lua_thread, getCharCoordinates, dan samp.events (onServerMessage, onShowDialog, onSendChat, onSendCommand). Skrip yang memakai imgui, memori game, atau CLEO tidak bisa jalan di iOS.")
                 .font(.system(size: 12)).foregroundColor(Neon.textDim)
@@ -225,19 +226,20 @@ struct ScriptsCard: View {
                             .font(.system(size: 11)).foregroundColor(f.enabled ? Neon.green : Neon.textDim)
                     }
                     Spacer()
-                    Toggle("", isOn: Binding(get: { f.enabled }, set: { store.setEnabled(f, $0) }))
+                    Toggle("Aktifkan \(f.name)", isOn: Binding(get: { f.enabled }, set: { store.setEnabled(f, $0) }))
                         .labelsHidden()
-                        .toggleStyle(SwitchToggleStyle(tint: Neon.magenta))
-                    Button { store.delete(f) } label: {
-                        Image(systemName: "trash").foregroundColor(Neon.red)
+                        .toggleStyle(SwitchToggleStyle(tint: Color(hex: 0x1B8CFF)))
+                    Button { hapus = f } label: {
+                        Image(systemName: "trash").foregroundColor(Neon.red).frame(width: 40, height: 40).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Hapus \(f.name)")
                 }
             }
             if let message { Text(message).font(.system(size: 12)).foregroundColor(Neon.cyan) }
             HStack(spacing: 10) {
-                NeonButton(title: "TAMBAH SKRIP", systemImage: "plus") { importing = true }
-                NeonOutlineButton(title: showLog ? "TUTUP LOG" : "LOG", systemImage: "doc.text") { showLog.toggle() }
+                NeonButton(title: "Tambah skrip", systemImage: "plus", tinggi: 46) { importing = true }
+                NeonOutlineButton(title: showLog ? "Tutup log" : "Lihat log", systemImage: "doc.text") { showLog.toggle() }
             }
             if showLog {
                 VStack(alignment: .leading, spacing: 2) {
@@ -250,6 +252,10 @@ struct ScriptsCard: View {
                 }
             }
         }
+        .alert("Hapus skrip ini?", isPresented: Binding(get: { hapus != nil }, set: { if !$0 { hapus = nil } }), presenting: hapus) { f in
+            Button("Hapus", role: .destructive) { store.delete(f) }
+            Button("Batal", role: .cancel) {}
+        } message: { f in Text(f.name) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): message = store.importFiles(urls)

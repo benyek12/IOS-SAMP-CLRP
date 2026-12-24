@@ -10,6 +10,30 @@ final class PlayerInput {
     var ascend = false      // tombol NAIK saat terbang
     var descend = false     // tombol TURUN saat terbang
     var horn = false        // tombol klakson ditahan
+    // pedal dan setir di kendaraan
+    var gas = false
+    var brake = false
+    var left = false
+    var right = false
+    /// Dibekukan server: gas dan setir tidak berlaku.
+    var frozen = false
+
+    /// Arah setir dan gas: joystick ditambah tombol pedal/setir.
+    var drive: SIMD2<Float> {
+        guard !frozen else { return .zero }
+        var v = simd_length(stick) < 0.15 ? SIMD2<Float>(0, 0) : stick
+        if left { v.x -= 1 }
+        if right { v.x += 1 }
+        if gas { v.y += 1 }
+        if brake { v.y -= 1 }
+        return simd_clamp(v, SIMD2(-1, -1), SIMD2(1, 1))
+    }
+
+    func reset() {
+        stick = .zero
+        sprint = false; jumpRequested = false; ascend = false; descend = false; horn = false
+        gas = false; brake = false; left = false; right = false
+    }
 }
 
 /// Hasil gerak satu langkah untuk dikirim ke server.
@@ -118,66 +142,5 @@ final class PlayerController {
         let walkKey = moving && m < 0.55 ? 1024 : 0
         keys |= walkKey
         return FootMove(pos: pos, angle: angle, velocity: vel, keys: keys, upDown: moving ? -128 : 0, leftRight: 0)
-    }
-}
-
-/// Joystick kiri ala GTA SA HP.
-struct JoystickView: View {
-    var size: CGFloat = 130
-    @State private var knob = CGSize.zero
-
-    var body: some View {
-        ZStack {
-            Circle().fill(Neon.glass).overlay(Circle().stroke(Neon.edge, lineWidth: 1.5))
-            Circle().fill(Neon.buttonFill)
-                .frame(width: size * 0.42, height: size * 0.42)
-                .overlay(Circle().stroke(Neon.magenta, lineWidth: 1.2))
-                .offset(knob)
-        }
-        .frame(width: size, height: size)
-        .contentShape(Circle())
-        .onDisappear { knob = .zero; PlayerInput.shared.stick = .zero }
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { g in
-                    let r = size / 2
-                    var dx = g.location.x - r, dy = g.location.y - r
-                    let d = sqrt(dx * dx + dy * dy)
-                    if d > r { dx *= r / d; dy *= r / d }
-                    knob = CGSize(width: dx, height: dy)
-                    PlayerInput.shared.stick = SIMD2(Float(dx / r), Float(-dy / r))
-                }
-                .onEnded { _ in
-                    knob = .zero
-                    PlayerInput.shared.stick = .zero
-                }
-        )
-    }
-}
-
-/// Tombol LARI (tahan) dan LOMPAT di kanan bawah.
-struct MoveButtons: View {
-    @State private var sprinting = false
-    @ObservedObject private var vehicle = VehicleLive.shared
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Text(vehicle.inside ? "REM" : "LARI").font(BenyekFont.condensed(15)).foregroundColor(.white)
-                .frame(width: 62, height: 62)
-                .background(Circle().fill(Neon.glass).overlay(Circle().fill(Neon.buttonFill).opacity(sprinting ? 1 : 0)))
-                .overlay(Circle().stroke(Neon.edge, lineWidth: 1.2))
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { _ in if !sprinting { sprinting = true; PlayerInput.shared.sprint = true } }
-                    .onEnded { _ in sprinting = false; PlayerInput.shared.sprint = false })
-            if !vehicle.inside {
-            Button { PlayerInput.shared.jumpRequested = true } label: {
-                Image(systemName: "arrow.up.to.line").font(.system(size: 20, weight: .bold)).foregroundColor(.white)
-                    .frame(width: 62, height: 62)
-                    .background(Circle().fill(Neon.glass))
-                    .overlay(Circle().stroke(Neon.edge, lineWidth: 1.2))
-            }
-            .buttonStyle(.plain)
-            }
-        }
     }
 }

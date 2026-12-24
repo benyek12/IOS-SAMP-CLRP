@@ -107,6 +107,24 @@ static SampEventKind kindOf(SampEvent::Type t) {
         case T::RemoteShot: return SampEventKindRemoteShot;
         case T::VehicleDamage: return SampEventKindVehicleDamage;
         case T::VehicleLights: return SampEventKindVehicleLights;
+        case T::Controllable: return SampEventKindControllable;
+        case T::Spectate: return SampEventKindSpectate;
+        case T::SpecTarget: return SampEventKindSpecTarget;
+        case T::SpecSwitch: return SampEventKindSpecSwitch;
+        case T::CameraPos: return SampEventKindCameraPos;
+        case T::CameraLookAt: return SampEventKindCameraLookAt;
+        case T::CameraInterp: return SampEventKindCameraInterp;
+        case T::CameraBehind: return SampEventKindCameraBehind;
+        case T::CameraAttachObject: return SampEventKindCameraAttachObject;
+        case T::MenuInit: return SampEventKindMenuInit;
+        case T::MenuShow: return SampEventKindMenuShow;
+        case T::MenuHide: return SampEventKindMenuHide;
+        case T::AudioStream: return SampEventKindAudioStream;
+        case T::AudioStop: return SampEventKindAudioStop;
+        case T::PosFindZ: return SampEventKindPosFindZ;
+        case T::DeathMessage: return SampEventKindDeathMessage;
+        case T::GameRestart: return SampEventKindGameRestart;
+        case T::BulletHitCar: return SampEventKindBulletHitCar;
         default: return SampEventKindOther;
     }
 }
@@ -137,7 +155,10 @@ static SampEventKind kindOf(SampEvent::Type t) {
              nickname:(NSString *)nickname
              password:(NSString *)password
            pcIdentity:(BOOL)pcIdentity
-             dlModels:(BOOL)dlModels {
+               pcAuto:(BOOL)pcAuto
+             pcSerial:(NSString *)pcSerial
+             dlModels:(BOOL)dlModels
+             dlPrefer:(BOOL)dlPrefer {
     [self stop];
     _client = std::make_unique<SampClient>();
     std::mutex *mx = &_logMx;
@@ -147,12 +168,11 @@ static SampEventKind kindOf(SampEvent::Type t) {
         logs->push_back(s);
         while (logs->size() > 400) logs->pop_front();
     });
-    // Model custom 0.3.DL: masuk sebagai 0.3.DL dulu (server 0.3.7 biasa menolak, lalu disambung ulang
-    // sebagai 0.3.7), berkas yang belum ada di HP diminta alamatnya lalu diunduh aplikasi.
-    _client->setDlDownload(dlModels, dlModels, [](uint32_t crc, int kind) { return benyekDlHave(crc, kind) != 0; });
-    // Serial gaya PC hanya dipakai kalau server menolak client HP.
-    NSString *serial = [[[NSUUID UUID] UUIDString] stringByReplacingOccurrencesOfString:@"-" withString:@""];
-    _client->setPcIdentity(pcIdentity, true, CP([serial uppercaseString]));
+    // Model custom 0.3.DL: dlPrefer = masuk sebagai 0.3.DL dulu (server 0.3.7 biasa menolak, lalu disambung
+    // ulang sebagai 0.3.7), berkas yang belum ada di HP diminta alamatnya lalu diunduh aplikasi.
+    _client->setDlDownload(dlModels, dlPrefer, [](uint32_t crc, int kind) { return benyekDlHave(crc, kind) != 0; });
+    // Serial gaya PC: langsung dipakai (pcIdentity), atau hanya kalau server menolak client HP (pcAuto).
+    _client->setPcIdentity(pcIdentity, pcAuto, CP(pcSerial));
     _client->setVoiceMic(false);
     _client->start(CP(host), static_cast<uint16_t>(port), CP(nickname), CP(password));
 }
@@ -247,6 +267,9 @@ static SampEventKind kindOf(SampEvent::Type t) {
             [rows addObject:row];
         }
         o.rows = rows;
+        NSMutableArray<NSNumber *> *ints = [NSMutableArray arrayWithCapacity:ev.ints.size()];
+        for (int v : ev.ints) [ints addObject:@(v)];
+        o.ints = ints;
         if (ev.type == SampEvent::Type::TextDrawShow) {
             const auto &t = ev.td;
             SampTextDraw *td = [SampTextDraw new];
@@ -317,6 +340,22 @@ static SampEventKind kindOf(SampEvent::Type t) {
 }
 - (void)pressKeys:(NSInteger)keys extra:(NSInteger)extra {
     if (_client) _client->pressKey(static_cast<uint16_t>(keys), static_cast<uint8_t>(extra), 250);
+}
+
+- (void)menuSelect:(NSInteger)row {
+    if (_client && row >= 0) _client->menuSelect(static_cast<int>(row));
+}
+
+- (void)menuQuit {
+    if (_client) _client->menuQuit();
+}
+
+- (void)clickPlayer:(NSInteger)playerId {
+    if (_client && playerId >= 0) _client->clickPlayer(static_cast<int>(playerId));
+}
+
+- (void)spectatorCameraX:(float)x y:(float)y z:(float)z valid:(BOOL)valid {
+    if (_client) _client->setSpectatorCamera(benyek::net::Vec3{x, y, z}, valid);
 }
 
 - (void)updateFootX:(float)x y:(float)y z:(float)z angle:(float)angle health:(NSInteger)health armour:(NSInteger)armour {

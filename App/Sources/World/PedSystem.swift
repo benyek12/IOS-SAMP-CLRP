@@ -338,6 +338,10 @@ final class PedSystem {
         return true
     }
 
+    func setMeHidden(_ h: Bool) {
+        if let n = me.inst?.node, n.isHidden != h { n.isHidden = h }
+    }
+
     /// Pemain lain dari server, dihaluskan di antara paket posisi.
     func updateOthers(dt: Float, center: SIMD3<Float>) -> Set<Int> {
         frameCount += 1

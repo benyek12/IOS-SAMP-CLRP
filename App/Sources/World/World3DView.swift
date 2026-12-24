@@ -14,6 +14,7 @@ struct World3DView: UIViewRepresentable {
     var onVehicle: (VehicleAction) -> Void = { _ in }
     var onShot: (ShotInfo) -> Void = { _ in }
     var onAim: (SIMD3<Float>, SIMD3<Float>) -> Void = { _, _ in }
+    var onSpectatorCamera: (SIMD3<Float>) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(world: world) }
 
@@ -40,6 +41,7 @@ struct World3DView: UIViewRepresentable {
         c.onVehicle = onVehicle
         c.onShot = onShot
         c.onAim = onAim
+        c.onSpectatorCamera = onSpectatorCamera
         if let me = live.me {
             if c.seq != live.teleportSeq || !c.placed {
                 c.seq = live.teleportSeq
@@ -51,7 +53,7 @@ struct World3DView: UIViewRepresentable {
                 }
                 c.placedOnce = true
             }
-            if !c.car.active { c.renderer.setPlayer(x: me.x, y: me.y, z: me.z, angle: me.angle) }
+            if !c.car.active && !CameraLive.shared.spectating { c.renderer.setPlayer(x: me.x, y: me.y, z: me.z, angle: me.angle) }
         }
         c.area = Int32(live.interior)
         if c.hour != hour { c.hour = hour; c.renderer.setHour(hour) }
@@ -77,6 +79,8 @@ struct World3DView: UIViewRepresentable {
         var onVehicle: ((VehicleAction) -> Void)?
         var onShot: ((ShotInfo) -> Void)?
         var onAim: ((SIMD3<Float>, SIMD3<Float>) -> Void)?
+        var onSpectatorCamera: ((SIMD3<Float>) -> Void)?
+        private var frameCount = 0
         let shooter = WeaponShooter()
         private var aimFrames = 0
         let controller = PlayerController()
@@ -86,6 +90,7 @@ struct World3DView: UIViewRepresentable {
         private var link: CADisplayLink?
         private var lastStep: CFTimeInterval = 0
         private var timer: Timer?
+        private var watched: SIMD3<Float>?
         private var startYaw: Float = 0, startPitch: Float = 0, startDist: Float = 14
 
         init(world: WorldData) {
@@ -116,16 +121,41 @@ struct World3DView: UIViewRepresentable {
             guard lastStep > 0 else { return }
             let dt = Float(min(0.1, now - lastStep))
             let vl = VehicleLive.shared
+            let cam = CameraLive.shared
+            frameCount += 1
+            renderer.hideMe = cam.spectating || !placed
+            renderer.fixedCamera = cam.current(now: now, me: car.active ? car.pos : controller.pos)
+            renderer.extraDistance = car.active ? 3.5 : 0
+            if cam.spectating {
+                watch(cam, dt: dt)
+                return
+            }
             handleVehicleRequests()
             var speed: Float = 0
             var seated: (pos: SIMD3<Float>, rot: simd_quatf, anim: String)?
-            if car.active {
+            PlayerInput.shared.frozen = !cam.canMove
+            if !cam.canMove {
+                // dibekukan server atau sedang memilih karakter: tombol tidak berlaku
+                PlayerInput.shared.jumpRequested = false
+                WeaponLive.shared.firing = false
+            }
+            if cam.findZ, !car.active, renderer.collision.ready(SIMD2(controller.pos.x, controller.pos.y)) {
+                cam.findZ = false
+                let p = controller.pos
+                if let g = renderer.collision.ground(p.x, p.y, maxZ: 1500) {
+                    controller.teleport(SIMD3(p.x, p.y, g + controller.hipHeight), angle: controller.angle)
+                }
+            }
+            if !cam.canMove && !car.active {
+                renderer.updateCamera()
+            } else if car.active {
                 if let m = car.step(dt: dt, collision: renderer.collision, area: area) {
                     let angle = car.heading * 180 / .pi
                     renderer.setPlayer(x: m.pos.x, y: m.pos.y, z: m.pos.z, angle: angle < 0 ? angle + 360 : angle)
                     renderer.vehicles.mine = car.driving ? (car.vehicleId, m.pos, m.rot, m.steer) : nil
                     renderer.followHeading(car.heading, speed: m.speed, dt: dt)
                     onCar?(m)
+                    if frameCount % 3 == 0 { SpidoLive.shared.isi(laju: m.speed * 3.6, darah: m.carHealth, model: vl.cars[m.vehicleId]?.model ?? 0) }
                 }
             } else if var m = controller.step(dt: dt, yaw: renderer.yaw, collision: renderer.collision, inWater: area == 0) {
                 let ray = renderer.aimRay()
@@ -144,6 +174,7 @@ struct World3DView: UIViewRepresentable {
                 onMove?(m)
                 speed = simd_length(SIMD2(m.velocity.x, m.velocity.y)) * 50
             }
+            if renderer.fixedCamera != nil { renderer.updateCamera() }
             renderer.animateVehicles(dt: dt)
             if car.active, let st = renderer.vehicles.seat(vehicle: car.vehicleId, seat: car.seat) {
                 seated = (st.pos, st.rot, car.seat == 0 ? "car_sit" : "car_sitp")
@@ -157,6 +188,27 @@ struct World3DView: UIViewRepresentable {
                 if vl.near != near { vl.near = near }
                 if vl.inside != car.active { vl.inside = car.active }
             }
+        }
+
+        /// Menonton pemain/kendaraan lain: kamera mengikuti target, tubuh sendiri tidak ada di dunia.
+        private func watch(_ cam: CameraLive, dt: Float) {
+            let vl = VehicleLive.shared
+            if car.active { leaveCar(sendRpc: false, keepPos: true) }
+            vl.request = nil
+            if vl.near != nil { vl.near = nil }
+            WeaponLive.shared.firing = false
+            if let p = cam.specPos {
+                watched = watched.map { simd_distance($0, p) > 30 ? p : $0 + (p - $0) * min(1, dt * 10) } ?? p
+                let q = watched ?? p
+                renderer.setPlayer(x: q.x, y: q.y, z: q.z, angle: cam.specAngle)
+                if cam.specType == 2 { renderer.followHeading(cam.specAngle * .pi / 180, speed: 10, dt: dt) }
+            } else {
+                watched = nil
+                renderer.updateCamera()
+            }
+            renderer.animateVehicles(dt: dt)
+            renderer.animatePeds(dt: dt, speed: 0, airborne: false)
+            if frameCount % 12 == 0, cam.specPos != nil || renderer.fixedCamera != nil { onSpectatorCamera?(renderer.eyePos) }
         }
 
         /// Tombol layar dan perintah server untuk naik/turun kendaraan.
@@ -224,9 +276,8 @@ struct World3DView: UIViewRepresentable {
             VehicleLive.shared.inside = false
             VehicleLive.shared.driving = false
             VehicleLive.shared.flying = false
-            PlayerInput.shared.horn = false
-            PlayerInput.shared.ascend = false
-            PlayerInput.shared.descend = false
+            PlayerInput.shared.reset()
+            HornSound.shared.stop()
             onVehicle?(sendRpc ? .exit(id: id) : .left)
         }
 
@@ -235,13 +286,13 @@ struct World3DView: UIViewRepresentable {
             renderer.lastManualCamera = CACurrentMediaTime()
             let t = g.translation(in: g.view)
             renderer.yaw = startYaw - Float(t.x) * 0.008
-            renderer.pitch = min(1.45, max(0.05, startPitch + Float(t.y) * 0.006))
+            renderer.pitch = min(1.45, max(-0.5, startPitch + Float(t.y) * 0.006))
             renderer.updateCamera()
         }
 
         @objc func pinch(_ g: UIPinchGestureRecognizer) {
             if g.state == .began { startDist = renderer.distance }
-            renderer.distance = min(220, max(4, startDist / Float(max(g.scale, 0.05))))
+            renderer.distance = min(60, max(3, startDist / Float(max(g.scale, 0.05))))
             renderer.updateCamera()
         }
     }

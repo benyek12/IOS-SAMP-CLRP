@@ -52,8 +52,15 @@ final class WorldRenderer {
 
     // kamera orbit
     var yaw: Float = 0
-    var pitch: Float = 0.45
-    var distance: Float = 14
+    var pitch: Float = 0.26
+    var distance: Float = 7.5
+    /// Tambahan jarak saat di kendaraan.
+    var extraDistance: Float = 0
+    /// Kamera dari server (login, pilih karakter, adegan). nil = kamera orbit di belakang pemain.
+    var fixedCamera: (eye: SIMD3<Float>, look: SIMD3<Float>)?
+    /// Tubuh sendiri tidak digambar (sedang menonton, atau belum punya posisi).
+    var hideMe = false
+    private(set) var eyePos = SIMD3<Float>(1480, -1720, 20)
     private var target = SIMD3<Float>(1480, -1720, 14)
     private var playerAngle: Float = 0
 
@@ -130,7 +137,8 @@ final class WorldRenderer {
         playerSpeed = speed
         playerAir = airborne
         let shown = peds.updateMe(pos: target, angle: playerAngle, speed: speed, airborne: airborne, dt: dt, seated: seated)
-        player.isHidden = shown
+        peds.setMeHidden(hideMe)
+        player.isHidden = shown || hideMe
         pedOthers = peds.updateOthers(dt: dt, center: target)
         for id in pedOthers { if let n = others[id] { n.removeFromParentNode(); others[id] = nil } }
         let c = cameraNode.simdPosition
@@ -201,20 +209,27 @@ final class WorldRenderer {
     }
 
     func updateCamera() {
-        let cp = cos(pitch), sp = sin(pitch)
-        let dir = SIMD3<Float>(cos(yaw) * cp, sin(yaw) * cp, sp)  // GTA: dari target ke kamera
-        let focus = target + SIMD3(0, 0, 0.8)
-        let eye = focus + dir * distance
-        cameraNode.position = Self.toScene(eye)
+        let focus: SIMD3<Float>
+        if let f = fixedCamera {
+            eyePos = f.eye
+            focus = f.look
+        } else {
+            let cp = cos(pitch), sp = sin(pitch)
+            let dir = SIMD3<Float>(cos(yaw) * cp, sin(yaw) * cp, sp)  // GTA: dari target ke kamera
+            focus = target + SIMD3(0, 0, 0.8)
+            // di dalam ruangan kamera lebih dekat; di mana pun kamera berhenti di depan dinding
+            var d = (area == 0 ? distance : min(distance, 5)) + extraDistance
+            if let wall = collision.rayHit(from: focus, dir: dir, max: d + 0.3) { d = max(0.7, min(d, wall - 0.3)) }
+            eyePos = focus + dir * d
+        }
+        cameraNode.position = Self.toScene(eyePos)
         cameraNode.look(at: Self.toScene(focus), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
     }
 
     /// Garis bidik: dari kamera lurus ke tengah layar (koordinat GTA).
     func aimRay() -> (eye: SIMD3<Float>, dir: SIMD3<Float>) {
         let cp = cos(pitch), sp = sin(pitch)
-        let back = SIMD3<Float>(cos(yaw) * cp, sin(yaw) * cp, sp)
-        let focus = target + SIMD3(0, 0, 0.8)
-        return (focus + back * distance, -back)
+        return (eyePos, -SIMD3<Float>(cos(yaw) * cp, sin(yaw) * cp, sp))
     }
 
     static func toScene(_ g: SIMD3<Float>) -> SCNVector3 { SCNVector3(g.x, g.z, -g.y) }
@@ -224,8 +239,10 @@ final class WorldRenderer {
     /// Dipanggil berkala dari main thread.
     func tick(area: Int32) {
         self.area = area
-        let c = SIMD2(target.x, target.y)
-        collision.update(center: c, area: area, queue: colQueue)
+        collision.update(center: SIMD2(target.x, target.y), area: area, queue: colQueue)
+        // kota dimuat di sekitar kamera: saat login / menonton kamera bisa jauh dari pemain
+        let v = fixedCamera?.eye ?? target
+        let c = SIMD2(v.x, v.y)
         guard simd_distance(c, lastCenter) > 15 || area != lastArea else { return }
         lastCenter = c
         if area != lastArea {
@@ -303,7 +320,7 @@ final class WorldRenderer {
             DispatchQueue.main.async {
                 self.buildingCells.remove(key)
                 guard area == self.lastArea, self.loadedCells[key] == nil, rem.count == self.removals.count else { return }
-                if self.dist(key, SIMD2(self.target.x, self.target.y)) > self.hdRadius + self.world.index.cellSize * 1.6 { return }
+                if self.dist(key, self.lastCenter) > self.hdRadius + self.world.index.cellSize * 1.6 { return }
                 self.root.addChildNode(flat)
                 self.loadedCells[key] = flat
                 // LOD yang anak-anaknya sudah tampil disembunyikan

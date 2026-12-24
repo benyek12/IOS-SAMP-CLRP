@@ -1,0 +1,12 @@
+{
+  "images": [
+    {
+      "filename": "hud_passenger.png",
+      "idiom": "universal"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

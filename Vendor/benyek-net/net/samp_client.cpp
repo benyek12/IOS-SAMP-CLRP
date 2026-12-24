@@ -400,8 +400,10 @@ void SampClient::start(const std::string& host, uint16_t port, const std::string
     // lalu client menyambung ulang sebagai 0.3.7 (lihat ConnectionRejected).
     dlRetry_ = false;
     pcMode_ = pcWanted_ && !pcSerial_.empty();
-    // Client PC kebanyakan 0.3.7-R2: mode PC masuk sebagai 0.3.7-R2 dulu, 0.3.DL hanya kalau ditolak.
-    dl_ = dlDownload_ && dlPrefer_ && !pcMode_;
+    // Mode PC juga masuk sebagai 0.3.DL-R1 dulu (client PC 0.3.DL): server open.mp hanya memberi model
+    // custom (AddSimpleModel/AddCharModel) ke client 0.3.DL. Ditolak -> dicoba 0.3.7-R2 (ConnectionRejected
+    // atau kick "tidak didukung"), lalu server diingat sebagai 0.3.7.
+    dl_ = dlDownload_ && dlPrefer_;
     pcTried_ = pcMode_;
     pcRetry_ = false;
     connectedAt_ = 0;
@@ -472,7 +474,7 @@ void SampClient::run(std::string host, uint16_t port) {
             pcRetry_ = false;
             pcTried_ = true;
             pcMode_ = true;
-            if (!dlTriedOther_) dl_ = false;  // client PC: 0.3.7-R2 dulu
+            if (!dlTriedOther_) dl_ = dlDownload_ && dlPrefer_;  // client PC: 0.3.DL dulu (model custom)
             playerId_ = -1;
             joined_ = false;
             spawned_ = false;
@@ -672,6 +674,12 @@ void SampClient::onPacketData(const uint8_t* data, int bits, bool hook) {
         for (int k = 0; k < 9; ++k) bs.read(f[k]);
         if (!bs.read(weapon)) return;
         if (shooter == playerId_) return;
+        if (!(std::isfinite(f[3]) && std::isfinite(f[4]) && std::isfinite(f[5]) && (f[3] != 0 || f[4] != 0)) && hitType == 2) {
+            // titik kena kosong: pakai titik asal + offset (beberapa client hanya mengisi offset)
+            f[3] = f[0] + f[6];
+            f[4] = f[1] + f[7];
+            f[5] = f[2] + f[8];
+        }
         if (std::isfinite(f[3]) && std::isfinite(f[4]) && std::isfinite(f[5]) && (f[3] != 0 || f[4] != 0)) {
             // tampilan: ped penembak ikut menembak ke titik itu (suara, kilat moncong)
             SampEvent shot;
@@ -679,7 +687,21 @@ void SampClient::onPacketData(const uint8_t* data, int bits, bool hook) {
             shot.a = shooter;
             shot.b = weapon;
             shot.pos = Vec3{f[3], f[4], f[5]};
+            shot.target = Vec3{f[0], f[1], f[2]};  // asal peluru
+            shot.style = hitType;
+            shot.id = hitId;
             push(shot);
+        }
+        if (hitType == 2 && hitId != 0xFFFF) {
+            // kena kendaraan: kalau itu kendaraan yang kita setir, lukanya dihitung di client kita
+            SampEvent car;
+            car.type = SampEvent::Type::BulletHitCar;
+            car.a = shooter;
+            car.b = weapon;
+            car.id = hitId;
+            car.pos = Vec3{f[3], f[4], f[5]};
+            push(car);
+            return;
         }
         if (hitType != 1 || hitId != playerId_) return;
         SampEvent ev;
@@ -890,6 +912,17 @@ void SampClient::sendRawPacket(const std::vector<uint8_t>& data, int bits) {
 
 void SampClient::onRpc(uint8_t id, BitStream& bs) {
     SampEvent ev;
+    {
+        auto now = std::chrono::steady_clock::now();
+        if (now < rpcWatchUntil_) {
+            ++rpcWatch_[id];
+        } else if (!rpcWatch_.empty()) {
+            std::string s = "RPC dari server 30 dtk setelah mati (id x jumlah):";
+            for (const auto& kv : rpcWatch_) s += " " + std::to_string(kv.first) + "x" + std::to_string(kv.second);
+            log(s);
+            rpcWatch_.clear();
+        }
+    }
     switch (id) {
         case kRpcInitGame: {
             // Lewati pengaturan dunia yang belum dipakai, ambil id pemain & nama server.
@@ -946,7 +979,9 @@ void SampClient::onRpc(uint8_t id, BitStream& bs) {
             ev.type = SampEvent::Type::Joined;
             ev.text = name;
             ev.a = pid;
-            ev.b = dl_ ? 1 : 0;  // versi yang diterima server (diingat aplikasi untuk lain kali)
+            // versi yang diterima server (diingat aplikasi): 1 = 0.3.DL, 0 = 0.3.7 setelah 0.3.DL ditolak,
+            // 2 = 0.3.7 tanpa mencoba 0.3.DL (tidak diingat, supaya 0.3.DL tetap dicoba lain kali)
+            ev.b = dl_ ? 1 : (dlTriedOther_ ? 0 : 2);
             ev.style = pcMode_ ? 1 : 0;  // masuk sebagai client PC (diingat per server)
             if (pcMode_) log("masuk sebagai client PC (" + std::string(dl_ ? kVersionStringDl : kVersionStringPc) + ")");
             push(ev);
@@ -1330,6 +1365,16 @@ void SampClient::onRpc(uint8_t id, BitStream& bs) {
             ev.type = SampEvent::Type::CameraBehind;
             push(ev);
             break;
+        case kRpcAttachCameraToObject: {
+            // AttachCameraToObject / AttachCameraToPlayerObject: kamera menempel di objek
+            // (mis. kamera "live" yang dipasang server), menghadap ke depan objek.
+            uint16_t obj = 0xffff;
+            bs.read(obj);
+            ev.type = SampEvent::Type::CameraAttachObject;
+            ev.a = obj;
+            push(ev);
+            break;
+        }
         case kRpcGivePlayerMoney: {
             int32_t m = 0;
             bs.read(m);
@@ -1583,7 +1628,10 @@ void SampClient::onRpc(uint8_t id, BitStream& bs) {
             ev.b = static_cast<int>(model);
             ev.color = c1 | (static_cast<uint32_t>(c2) << 8);
             ev.id = interior;
-            ev.style = paintjob;  // 0..2 paintjob, 3+ tidak ada (SA-MP mengirim 3 = tidak ada)
+            // Di data kendaraan baru SA-MP menyimpan paintjob + 1: 0 = tidak ada, 1..3 = paintjob 0..2
+            // (client PC & open.mp: SetPaintJob(bytePaintjob - 1)). Dulu 0 dipasang sebagai paintjob 0,
+            // jadi mobil tanpa paintjob tampil ber-paintjob di client ini.
+            ev.style = paintjob ? static_cast<int>(paintjob) - 1 : -1;
             ev.color2 = tyreDmg;
             push(ev);
             if (doorDmg || panelDmg || lightDmg || tyreDmg) {
@@ -1852,6 +1900,12 @@ void SampClient::onRpc(uint8_t id, BitStream& bs) {
             bs.read(time);
             ev.a = pid == playerId_ ? -1 : pid;  // -1 = pemain sendiri
             ev.b = (loop ? 1 : 0) | (lockX ? 2 : 0) | (lockY ? 4 : 0) | (freeze ? 8 : 0);
+            if (std::chrono::steady_clock::now() < rpcWatchUntil_ || pid == playerId_) {
+                bool isNull = ev.text.size() == 4 && (ev.text[0] | 0x20) == 'n' && (ev.text[1] | 0x20) == 'u';
+                if (!isNull)
+                    log("RPC animasi: pemain " + std::to_string(pid) + " (saya " + std::to_string(playerId_) + ") " +
+                        ev.title + "/" + ev.text);
+            }
             ev.style = static_cast<int>(time);
             ev.type = SampEvent::Type::Animation;
             push(ev);
@@ -2718,6 +2772,7 @@ void SampClient::onRemoteSync(uint8_t id, BitStream& bs) {
     bool haveHa = false;
     int directHp = -1, directAr = -1;  // penumpang: nyawa & armor dikirim utuh (0..255)
     int footWeapon = -1;
+    bool passDriveBy = false;
     int footSpecial = 0;
     int carSpecial = 0;   // sopir: bit 0 sirene, bit 1 roda pendarat
     int footSurf = -1;    // jalan kaki: kendaraan yang dipijak
@@ -2809,6 +2864,9 @@ void SampClient::onRemoteSync(uint8_t id, BitStream& bs) {
         bs.read(vid);
         bs.read(u16);
         seat = static_cast<uint8_t>(u16 & 0x3F);
+        // bit 6 = drive-by, bit 7 = diborgol (open.mp VehiclePassengerSyncPacket: SeatID:6, DriveBy:1,
+        // Cuffed:1). Dulu bit 7 dibaca sebagai drive-by: DB pemain PC tidak pernah terbaca.
+        passDriveBy = (u16 & 0x40) != 0;
         footWeapon = (u16 >> 8) & 0x3F;  // senjata di tangan penumpang (drive-by)
         if (bs.read(hp) && bs.read(ar)) {
             directHp = hp;
@@ -2824,6 +2882,7 @@ void SampClient::onRemoteSync(uint8_t id, BitStream& bs) {
     {
         SampEvent rs;
         rs.weapon = footWeapon;
+        rs.driveBy = passDriveBy;
         rs.special = id == kIdVehicleSync ? carSpecial : footSpecial;
         rs.trailer = carTrailer;
         rs.carHp = id == kIdVehicleSync ? syncCarHp : -1.0f;
@@ -2910,15 +2969,6 @@ void SampClient::enterVehicle(uint16_t vehicleId, bool passenger) {
     });
 }
 
-void SampClient::setInVehicle(uint16_t vehicleId, int seat) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    actions_.push_back([this, vehicleId, seat] {
-        carMode_ = seat < 0 ? 0 : (seat == 0 ? 1 : 2);
-        lastCarSync_ = 0;
-        if (seat >= 0) log(std::string("di kendaraan ") + std::to_string(vehicleId) + " kursi " + std::to_string(seat));
-    });
-}
-
 void SampClient::exitVehicle(uint16_t vehicleId) {
     std::lock_guard<std::mutex> lock(mutex_);
     actions_.push_back([this, vehicleId] {
@@ -2928,6 +2978,17 @@ void SampClient::exitVehicle(uint16_t vehicleId) {
         carMode_ = 0;
         lastFootSync_ = 0;
         log("turun dari kendaraan " + std::to_string(vehicleId));
+    });
+}
+
+// iOS: dimasukkan / dikeluarkan server (PutPlayerInVehicle / RemovePlayerFromVehicle): ganti jenis
+// sinkron tanpa mengirim RPC naik/turun. seat < 0 = kembali jalan kaki.
+void SampClient::setInVehicle(uint16_t vehicleId, int seat) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    actions_.push_back([this, vehicleId, seat] {
+        carMode_ = seat < 0 ? 0 : (seat == 0 ? 1 : 2);
+        lastCarSync_ = 0;
+        if (seat >= 0) log(std::string("di kendaraan ") + std::to_string(vehicleId) + " kursi " + std::to_string(seat));
     });
 }
 
@@ -3032,7 +3093,10 @@ void SampClient::sendPassengerSync() {
     bs.write<uint16_t>(s.vehicleId);
     // PASSENGER_SYNC_DATA: byte 1 = kursi (7 bit) | drive-by (1 bit), byte 2 = senjata (6 bit) |
     // tombol tambahan (2 bit). Dulu senjata selalu 0: server mengira penumpang tidak bersenjata.
-    bs.write<uint8_t>(static_cast<uint8_t>((s.seat & 0x7F) | (s.driveBy ? 0x80 : 0)));
+    // kursi 6 bit, bit 6 = drive-by, bit 7 = diborgol (open.mp VehiclePassengerSyncPacket / client
+    // SA-MP 0.3.7). Dulu drive-by dikirim di bit 7: di client PC ped kita tampil DIBORGOL (tangan
+    // terangkat ke belakang kepala) dan tidak drive-by (laporan & foto PC 22-12).
+    bs.write<uint8_t>(static_cast<uint8_t>((s.seat & 0x3F) | (s.driveBy ? 0x40 : 0)));
     bs.write<uint8_t>(static_cast<uint8_t>((s.weapon & 0x3F) | ((extra & 3) << 6)));
     bs.write<uint8_t>(s.health);
     bs.write<uint8_t>(s.armour);
@@ -3175,6 +3239,14 @@ void SampClient::updateFoot(const FootState& s) {
 }
 
 void SampClient::pressKey(uint16_t keys, uint8_t extra, int holdMs) {
+    if ((extra & 3) == 3) {
+        // Tombol layar yang ditahan dikirim ulang tiap 150 ms: hanya tekan BARU yang dihitung. Dulu
+        // tekan H sedikit lama terhitung 2x -> drive-by nyala lalu langsung mati lagi (laporan 22-12:
+        // "di PC kita tidak terlihat DB").
+        const int64_t t = nowMs();
+        const int64_t prev = hLastMs_.exchange(t, std::memory_order_relaxed);
+        if (t - prev > 300) hPresses_.fetch_add(1, std::memory_order_relaxed);
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     actions_.push_back([this, keys, extra, holdMs] {
         pressKeys_ = keys;
@@ -3231,8 +3303,8 @@ void SampClient::sendFootSync() {
     bs.write(s.surfOffset.y);
     bs.write(s.surfOffset.z);
     bs.write<uint16_t>(s.surfId);  // surfing id
-    bs.write<uint16_t>(0);  // animasi
-    bs.write<uint16_t>(0);
+    bs.write<uint16_t>(s.animId);  // animasi (GetPlayerAnimationIndex)
+    bs.write<uint16_t>(s.animFlags);
     rak_.send(bs, kUnreliableSequenced, kChannelSyncPacket);
 }
 
@@ -3245,6 +3317,8 @@ void SampClient::sendDeath(uint8_t reason, uint16_t killer) {
         rak_.sendRpc(kRpcDeath, bs, kReliableOrdered, kChannelSyncRpc);
         spawned_ = false;
         carMode_ = 0;
+        rpcWatch_.clear();
+        rpcWatchUntil_ = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         log("mati (sebab " + std::to_string(reason) + ", pembunuh " + std::to_string(killer) + ")");
     });
 }

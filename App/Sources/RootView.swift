@@ -1,145 +1,193 @@
 import SwiftUI
 
-enum Tab: Hashable { case home, servers, mod, settings }
+enum Tab: Int, Hashable, CaseIterable {
+    case home, servers, mod, settings
+
+    var ikon: String {
+        switch self {
+        case .home: return "house.fill"
+        case .servers: return "server.rack"
+        case .mod: return "puzzlepiece.extension.fill"
+        case .settings: return "gearshape.fill"
+        }
+    }
+    var nama: String {
+        switch self {
+        case .home: return "Beranda"
+        case .servers: return "Server"
+        case .mod: return "Mod"
+        case .settings: return "Pengaturan"
+        }
+    }
+}
 
 struct RootView: View {
     @EnvironmentObject var settings: AppSettings
     @EnvironmentObject var session: SampSession
     @EnvironmentObject var updates: UpdateChecker
+    @ObservedObject private var world = WorldStore.shared
     @State private var tab: Tab = .home
+    @State private var sapu = 0
     @State private var splash = true
     @State private var showGame = false
     @State private var askNick = false
+    @State private var lanjutMain = false
+    @State private var askCity = false
+    @State private var showTeam = false
 
     var body: some View {
         ZStack {
-            PageBackground()
-            VStack(spacing: 0) {
-                Group {
-                    switch tab {
-                    case .home: HomeView(play: play)
-                    case .servers: ServersView(play: play)
-                    case .mod: ModView()
-                    case .settings: SettingsView()
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                BottomNav(tab: $tab, play: play)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 6)
+            if showGame {
+                GameView(close: tutupGame)
+                    .transition(.identity)
+            } else {
+                launcher
             }
-            if splash { SplashView().transition(.opacity) }
+            if splash { PembukaKomik { splash = false }.zIndex(5) }
         }
-        .fullScreenCover(isPresented: $showGame) {
-            GameView(close: { showGame = false })
-                .environmentObject(settings).environmentObject(session).environmentObject(updates)
+        .background(Komik.tinta.ignoresSafeArea())
+        .sheet(isPresented: $askNick, onDismiss: {
+            // lanjut setelah lembar benar-benar tertutup: iOS menolak peringatan yang muncul selagi lembar menutup
+            if lanjutMain { lanjutMain = false; play() }
+        }) {
+            NicknameSheet(onDone: { lanjutMain = true; askNick = false }).environmentObject(settings)
         }
-        .sheet(isPresented: $askNick) { NicknameSheet(onDone: { askNick = false; play() }).environmentObject(settings) }
+        .alert(judulKota, isPresented: $askCity) {
+            switch world.state {
+            case .missing, .failed:
+                Button("Unduh dulu") { world.download(); pindah(.home) }
+                Button("Main tanpa kota") { mulai() }
+                Button("Batal", role: .cancel) {}
+            default:
+                Button("Tunggu", role: .cancel) {}
+                Button("Main tanpa kota") { mulai() }
+            }
+        } message: { Text(pesanKota) }
         .task {
+            world.refresh()
             await updates.check()
-            try? await Task.sleep(nanoseconds: 1_400_000_000)
-            withAnimation(.easeOut(duration: 0.5)) { splash = false }
         }
     }
 
+    private var launcher: some View {
+        GeometryReader { g in
+            ZStack {
+                PageBackground()
+                VStack(spacing: 0) {
+                    Group {
+                        switch tab {
+                        case .home: HomeView(play: play, bukaServer: { pindah(.servers) }, bukaTim: { showTeam = true })
+                        case .servers: ServersView(play: play)
+                        case .mod: ModView()
+                        case .settings: SettingsView(bukaTim: { showTeam = true })
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    BottomNav(tab: tab, pilih: pindah)
+                }
+                Sapuan(kunci: sapu)
+                if showTeam { TeamView { showTeam = false; sapu += 1 }.zIndex(2) }
+                Ledakan(aktif: !splash)
+            }
+            .environment(\.safeTop, g.safeAreaInsets.top)
+        }
+    }
+
+    private func pindah(_ t: Tab) {
+        guard t != tab else { return }
+        sapu += 1
+        tab = t
+    }
+
+    // MARK: mulai main
+
+    /// Dari tombol MAIN: pastikan nama benar, lalu tawarkan unduh kota kalau belum ada.
     private func play() {
         guard settings.nicknameValid else { askNick = true; return }
-        let s = settings.selectedServer
+        if settings.world3D {
+            switch world.state {
+            case .missing, .failed, .downloading: askCity = true; return
+            default: break
+            }
+        }
+        mulai()
+    }
+
+    private func mulai() {
         MapAssets.shared.load()
-        WorldStore.shared.refresh()
-        session.connect(server: s, nickname: settings.nickname, pcIdentity: settings.pcIdentity)
-        session.maxChat = max(50, settings.chatLines * 10)
+        world.refresh()
+        session.maxChat = 200
+        session.connect(server: settings.selectedServer, nickname: settings.nickname, options: settings.connectOptions)
+        showTeam = false
         showGame = true
     }
-}
 
-struct SplashView: View {
-    @State private var appear = false
-    var body: some View {
-        ZStack {
-            Neon.night.ignoresSafeArea()
-            Image("SplashBG").resizable().scaledToFill().ignoresSafeArea().opacity(0.55)
-            LinearGradient(colors: [.clear, Neon.night.opacity(0.9)], startPoint: .center, endPoint: .bottom).ignoresSafeArea()
-            VStack(spacing: 14) {
-                Image("CityLightsLogo").resizable().scaledToFit().frame(width: 230)
-                    .neonGlow(radius: 22, strength: 0.9)
-                    .scaleEffect(appear ? 1 : 0.85)
-                Text("SAMP CLRP").font(BenyekFont.condensedItalic(40)).foregroundColor(Neon.text)
-                Text("BY BENYEK SAMP").font(BenyekFont.displaySemi(12)).tracking(4).foregroundColor(Neon.cyan)
-            }
-            .opacity(appear ? 1 : 0)
+    private func tutupGame() {
+        showGame = false
+        ArahLayar.pakai(ArahLayar.launcher)
+    }
+
+    private var judulKota: String {
+        if case .downloading = world.state { return "Kota masih diunduh" }
+        return "Kota 3D belum diunduh"
+    }
+
+    private var pesanKota: String {
+        switch world.state {
+        case .missing(let dl, _): return "Tanpa file kota kamu hanya melihat chat dan menu server, belum bisa jalan-jalan. Unduhannya \(WorldStore.mb(dl)), sekali saja."
+        case .downloading(let v, _): return "Sudah \(Int(v * 100))%. Kalau main sekarang, kota belum tampil sampai unduhan selesai."
+        case .failed(let m): return m
+        default: return "File kota sudah siap."
         }
-        .onAppear { withAnimation(.easeOut(duration: 0.8)) { appear = true } }
     }
 }
 
-/// Navigasi bawah yang sama dengan client Android: 4 tab + tombol MAIN bulat di tengah.
+/// Navigasi bawah: empat tab, garis cyan meluncur ke tab yang dipilih.
 struct BottomNav: View {
-    @Binding var tab: Tab
-    var play: () -> Void
+    var tab: Tab
+    var pilih: (Tab) -> Void
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(Color(hex: 0x0B1030, alpha: 0.94))
-                .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Neon.edgeSoft, lineWidth: 1.2))
-                .frame(height: 68)
-                .shadow(color: Neon.purple.opacity(0.35), radius: 14)
-            HStack(spacing: 0) {
-                item(.home, "house.fill", "Beranda")
-                item(.servers, "server.rack", "Server")
-                Color.clear.frame(width: 84)
-                item(.mod, "puzzlepiece.extension.fill", "Mod")
-                item(.settings, "gearshape.fill", "Pengaturan")
+        GeometryReader { g in
+            let lebar = g.size.width / CGFloat(Tab.allCases.count)
+            ZStack(alignment: .bottomLeading) {
+                HStack(spacing: 0) {
+                    ForEach(Tab.allCases, id: \.self) { t in item(t).frame(width: lebar) }
+                }
+                Rectangle().fill(Neon.cyan)
+                    .frame(width: lebar * 0.72, height: 4)
+                    .offset(x: lebar * CGFloat(tab.rawValue) + lebar * 0.14, y: -4)
+                    .animation(.spring(response: 0.34, dampingFraction: 0.72), value: tab)
             }
-            .frame(height: 68)
-            PlayButton(action: play).offset(y: -16)
+            .frame(height: g.size.height, alignment: .bottom)
         }
-        .frame(height: 84, alignment: .bottom)
+        .frame(height: 68)
+        .background(
+            VStack(spacing: 0) {
+                Komik.garis.frame(height: 2)
+                Komik.tinta
+            }
+            .ignoresSafeArea(edges: .bottom)
+        )
     }
 
-    private func item(_ t: Tab, _ icon: String, _ label: String) -> some View {
+    private func item(_ t: Tab) -> some View {
         let on = tab == t
-        return Button {
-            withAnimation(.easeInOut(duration: 0.2)) { tab = t }
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 19, weight: .semibold))
-                Text(label).font(BenyekFont.condensed(12))
+        return Button { pilih(t) } label: {
+            VStack(spacing: 4) {
+                Image(systemName: t.ikon).font(.system(size: 21, weight: .bold))
+                    .scaleEffect(on ? 1.18 : 1)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.55), value: on)
+                    .frame(height: 26)
+                Text(t.nama).font(BenyekFont.condensed(16)).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .foregroundColor(on ? Neon.cyan : Neon.textDim)
-            .shadow(color: on ? Neon.cyan.opacity(0.7) : .clear, radius: 6)
-            .frame(maxWidth: .infinity)
+            .foregroundColor(on ? Neon.cyan : .white)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.bottom, 8)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// Tombol MAIN: cincin gradasi berputar dan cahaya magenta berdenyut.
-struct PlayButton: View {
-    var action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            PulseClock(period: 2.4) { pulse, spin in
-                AnyView(
-                    ZStack {
-                        Circle().fill(Neon.magenta.opacity(0.25 + 0.25 * pulse)).frame(width: 84, height: 84).blur(radius: 10)
-                        Circle()
-                            .stroke(AngularGradient(colors: [Neon.cyan, Neon.purple, Neon.magenta, Neon.cyan], center: .center), lineWidth: 4)
-                            .frame(width: 74, height: 74)
-                            .rotationEffect(.degrees(spin))
-                        Circle().fill(Neon.buttonFill).frame(width: 64, height: 64)
-                        VStack(spacing: 0) {
-                            Image(systemName: "play.fill").font(.system(size: 20, weight: .bold))
-                            Text("MAIN").font(BenyekFont.condensedItalic(14))
-                        }
-                        .foregroundColor(.white)
-                    }
-                )
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Main")
+        .accessibilityAddTraits(on ? [.isSelected] : [])
     }
 }
 
@@ -149,42 +197,17 @@ struct NicknameSheet: View {
     @State private var name = ""
 
     var body: some View {
-        ZStack {
-            PageBackground()
-            VStack(alignment: .leading, spacing: 16) {
-                Eyebrow(text: "NAMA PEMAIN")
-                Text("Isi nama karakter dulu").font(BenyekFont.display(22)).foregroundColor(Neon.text)
-                Text("Contoh: Benyek_Hantu. 3 sampai 24 huruf, angka, atau _ [ ] ( ) $ @ . =")
-                    .font(.footnote).foregroundColor(Neon.textDim)
-                NeonTextField(placeholder: "Nama_Karakter", text: $name)
-                NeonButton(title: "SIMPAN DAN MAIN", systemImage: "play.fill", enabled: valid) {
-                    settings.nickname = name
-                    onDone()
-                }
-                Spacer()
+        LembarKomik(judul: "Siapa namamu?", ket: "Nama karaktermu di server", karakter: "tim_zayn", latar: "k_latar") {
+            NeonTextField(placeholder: "Nama_Karakter", text: $name, salah: !name.isEmpty && !valid)
+            Text(AppSettings.aturanNama)
+                .font(.system(size: 13)).foregroundColor(!name.isEmpty && !valid ? Neon.red : Neon.textDim)
+            NeonButton(title: "Simpan dan main", enabled: valid) {
+                settings.nickname = name
+                onDone()
             }
-            .padding(24)
         }
         .onAppear { name = settings.nickname }
     }
 
     private var valid: Bool { AppSettings.isValidNickname(name) }
-}
-
-struct NeonTextField: View {
-    var placeholder: String
-    @Binding var text: String
-    var secure = false
-    var body: some View {
-        Group {
-            if secure { SecureField(placeholder, text: $text) } else { TextField(placeholder, text: $text) }
-        }
-        .textInputAutocapitalization(.never)
-        .disableAutocorrection(true)
-        .font(BenyekFont.displaySemi(16))
-        .foregroundColor(Neon.text)
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Neon.inner))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Neon.edgeSoft, lineWidth: 1))
-    }
 }
