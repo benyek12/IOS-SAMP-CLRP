@@ -50,6 +50,8 @@ final class AppSettings: ObservableObject {
     @Published var animRingan: Bool { didSet { d.set(animRingan, forKey: Komik.kunciRingan) } }
     @Published var serverSound: Bool { didSet { d.set(serverSound, forKey: "server_sound") } }
     @Published var showSpeedo: Bool { didSet { d.set(showSpeedo, forKey: "show_speedo") } }
+    /// HP CLRP gaya baru menggantikan HP textdraw server.
+    @Published var hpClrp: Bool { didSet { d.set(hpClrp, forKey: "hp_clrp") } }
     /// Server terakhir yang dipakai walau tidak disimpan sebagai favorit (dari daftar internet).
     @Published private(set) var recent: ServerEntry? { didSet { save(recent, "recent_server") } }
 
@@ -73,6 +75,7 @@ final class AppSettings: ObservableObject {
         animRingan = d.bool(forKey: Komik.kunciRingan)
         serverSound = d.object(forKey: "server_sound") as? Bool ?? true
         showSpeedo = d.object(forKey: "show_speedo") as? Bool ?? true
+        hpClrp = d.object(forKey: "hp_clrp") as? Bool ?? true
         recent = AppSettings.load("recent_server")
     }
 

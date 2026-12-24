@@ -7,10 +7,14 @@
 #define D_KARAKTER (2)
 #define D_ATURAN  (3)
 #define D_COBA    (10)
+#define D_HP      (30)
 
 new const gSkin[] = {0, 105, 280, 12, 294, 299, 7, 9};
 new gMobilBot, gMobil, gHeli, gZona, Menu:gToko, Text:gJudul, Text:gKotak;
-new bool:gLogin[MAX_PLAYERS], gHitung[MAX_PLAYERS], PlayerText:gPilih[MAX_PLAYERS][3];
+new bool:gLogin[MAX_PLAYERS], gHitung[MAX_PLAYERS], PlayerText:gPilih[MAX_PLAYERS][3], PlayerText:gHp[MAX_PLAYERS][26];
+// HP: 0 tertutup, 1 layar utama, 2 halaman iklan, 3 kontak. Telepon: 0 tidak ada, 1 berdering masuk, 2 tersambung, 3 memanggil
+new gHpHal[MAX_PLAYERS], gTelp[MAX_PLAYERS], bool:gMati[MAX_PLAYERS];
+new const gAplikasi[][] = {"KONTAK", "CALL", "SMS", "ADS", "NO LIVE", "BANK", "CHROME", "KAMERA", "GPS", "TWITTER"};
 
 main() {}
 
@@ -79,6 +83,8 @@ public OnPlayerConnect(playerid)
 	GetPlayerVersion(playerid, versi, sizeof versi);
 	printf("[uji] connect id=%d nama=%s versi=%s", playerid, name, versi);
 	gLogin[playerid] = false; gHitung[playerid] = 0;
+	for (new i; i < sizeof gHp[]; i++) gHp[playerid][i] = PlayerText:INVALID_TEXT_DRAW;
+	gHpHal[playerid] = 0; gTelp[playerid] = 0; gMati[playerid] = false;
 	if (IsBot(playerid)) { SetTimerEx("MulaiBot", 2500, false, "i", playerid); return 1; }
 	for (new i; i < 30; i++) SendClientMessage(playerid, -1, " ");
 	SendClientMessage(playerid, 0x88AA88FF, "Selamat datang di {FFFFFF}City Lights Roleplay{88AA88} (server uji).");
@@ -116,6 +122,7 @@ TanyaSandi(playerid, const pesan[])
 public OnDialogResponse(playerid, dialogid, response, listitem, inputtext[])
 {
 	printf("[uji] dialog id=%d tombol=%d baris=%d teks=%s", dialogid, response, listitem, inputtext);
+	if (dialogid >= D_HP) return DialogHp(playerid, dialogid, response, listitem, inputtext);
 	switch (dialogid)
 	{
 		case D_LOGIN:
@@ -207,6 +214,216 @@ Hud(playerid)
 	PlayerTextDrawShow(playerid, Gambar(playerid, 482.0, 146.0, 12.0, 12.0, "LD_BEAT:chit", TEXT_DRAW_FONT_SPRITE_DRAW));
 }
 
+// HP roleplay: badan, ikon yang bisa ditekan, dan label, dengan letak dan ukuran seperti di server CLRP.
+HapusHp(playerid)
+{
+	for (new i; i < sizeof gHp[]; i++) if (gHp[playerid][i] != PlayerText:INVALID_TEXT_DRAW)
+	{
+		PlayerTextDrawDestroy(playerid, gHp[playerid][i]);
+		gHp[playerid][i] = PlayerText:INVALID_TEXT_DRAW;
+	}
+}
+
+PlayerText:TekanHp(playerid, Float:x, Float:y, Float:w, Float:h, warna)
+{
+	new PlayerText:t = Gambar(playerid, x, y, w, h, "LD_SPAC:white", TEXT_DRAW_FONT_SPRITE_DRAW);
+	PlayerTextDrawColour(playerid, t, warna);
+	PlayerTextDrawSetSelectable(playerid, t, true);
+	PlayerTextDrawShow(playerid, t);
+	return t;
+}
+
+// Badan HP, jam, dan tombol beranda (nomor 0-3), sama di semua halaman.
+BadanHp(playerid, halaman)
+{
+	HapusHp(playerid);
+	gHpHal[playerid] = halaman;
+	gHp[playerid][0] = Kotak(playerid, 376.0, 184.0, 474.0, 22.6, 0x101010FF);
+	gHp[playerid][1] = Kotak(playerid, 380.0, 190.0, 470.0, 21.4, 0x203A70FF);
+	gHp[playerid][2] = Tulisan(playerid, 425.0, 200.0, "1:17", 0.16, 0.8, TEXT_DRAW_ALIGN_CENTRE);
+	gHp[playerid][3] = TekanHp(playerid, 411.0, 384.0, 28.0, 3.0, 0xFFFFFFFF);
+}
+
+BukaHp(playerid)
+{
+	static const warna[] = {0x34C759FF, 0x00A0FFFF, 0xFFC93DFF, 0xFF4D6DFF, 0x8E5CFFFF, 0x00C2B0FF, 0xFFFFFFFF, 0xA0A0A0FF, 0xFF8A00FF, 0x1DA1F2FF};
+	BadanHp(playerid, 1);
+	for (new i; i < sizeof gAplikasi; i++)
+	{
+		new Float:x = 398.0 + float(i % 3) * 28.0, Float:y = 251.0 + float(i / 3) * 34.6;
+		gHp[playerid][4 + i * 2] = TekanHp(playerid, x - 9.0, y - 21.5, 18.0, 17.0, warna[i]);
+		gHp[playerid][5 + i * 2] = Tulisan(playerid, x, y - 3.0, gAplikasi[i], 0.10, 0.6, TEXT_DRAW_ALIGN_CENTRE);
+	}
+	SelectTextDraw(playerid, 0x00E5FFFF);
+	return 1;
+}
+
+// Halaman berisi tulisan dan satu tombol lanjut, seperti IKLAN dan KONTAK.
+HalamanHp(playerid, halaman, const judul[], const a[], const b[], const c[])
+{
+	BadanHp(playerid, halaman);
+	gHp[playerid][4] = Tulisan(playerid, 425.0, 212.0, judul, 0.16, 0.9, TEXT_DRAW_ALIGN_CENTRE);
+	gHp[playerid][5] = Tulisan(playerid, 425.0, 238.0, a, 0.12, 0.7, TEXT_DRAW_ALIGN_CENTRE);
+	gHp[playerid][6] = Tulisan(playerid, 425.0, 256.0, b, 0.12, 0.7, TEXT_DRAW_ALIGN_CENTRE);
+	gHp[playerid][7] = Tulisan(playerid, 425.0, 274.0, c, 0.12, 0.7, TEXT_DRAW_ALIGN_CENTRE);
+	gHp[playerid][8] = TekanHp(playerid, 395.0, 355.0, 60.0, 12.0, 0x3355AAFF);
+	gHp[playerid][9] = Tulisan(playerid, 425.0, 357.0, ">>>", 0.14, 0.8, TEXT_DRAW_ALIGN_CENTRE);
+}
+
+TutupHp(playerid)
+{
+	if (!gHpHal[playerid]) return 0;
+	HapusHp(playerid);
+	gHpHal[playerid] = 0;
+	printf("[uji] hp id=%d ditutup", playerid);
+	return 1;
+}
+
+bool:KlikHp(playerid, PlayerText:td)
+{
+	if (!gHpHal[playerid] || td == PlayerText:INVALID_TEXT_DRAW) return false;
+	new n = -1;
+	for (new i; i < sizeof gHp[]; i++) if (gHp[playerid][i] == td) n = i;
+	if (n < 0) return false;
+	if (n == 3)
+	{
+		if (gHpHal[playerid] == 1) { TutupHp(playerid); CancelSelectTextDraw(playerid); } else BukaHp(playerid);
+		return true;
+	}
+	if (gHpHal[playerid] > 1)
+	{
+		printf("[uji] hp id=%d halaman=%d tombol lanjut", playerid, gHpHal[playerid]);
+		HalamanHp(playerid, 2, "IKLAN", "Tidak ada iklan lain", "_", "_");
+		return true;
+	}
+	n = (n - 4) / 2;
+	printf("[uji] hp id=%d aplikasi=%s", playerid, gAplikasi[n]);
+	switch (n)
+	{
+		case 0: HalamanHp(playerid, 3, "KONTAK", "Renbork_Medez 1605", "Ismael_Cienfuegos 1070470", "Bengkel_Kota 5501");
+		case 1: ShowPlayerDialog(playerid, D_HP + 1, DIALOG_STYLE_INPUT, "Telepon", "{FFFFFF}Masukkan Nomor sambung yang ingin kamu hubungi:", "Panggil", "Batal");
+		case 2: ShowPlayerDialog(playerid, D_HP + 2, DIALOG_STYLE_INPUT, "SMS", "{FFFFFF}Masukkan nomor tujuan:", "Lanjut", "Batal");
+		case 3: HalamanHp(playerid, 2, "IKLAN", "Jual rumah di LS, hubungi 1605", "Dicari sopir taksi", "Bengkel buka 24 jam");
+		case 5: ShowPlayerDialog(playerid, D_HP + 5, DIALOG_STYLE_TABLIST, "Bank {FFC93D}City Lights", "Cek saldo\t$125.000\nTransfer\tke rekening lain\nRiwayat\t10 terakhir", "Pilih", "Tutup");
+		case 6: HalamanHp(playerid, 2, "CHROME", "citylights.id", "Halaman tidak tersedia", "_");
+		case 8: ShowPlayerDialog(playerid, D_HP + 8, DIALOG_STYLE_INPUT, "GPS", "{FFFFFF}Pilih tujuan:\n1. Tempat umum\n2. Pekerjaan\n3. Toko dan bengkel", "Pilih", "Tutup");
+		default: ShowPlayerDialog(playerid, D_HP, DIALOG_STYLE_MSGBOX, gAplikasi[n], "{FFFFFF}Aplikasi ini {FFC93D}belum tersedia{FFFFFF} di server tes.", "Oke", "");
+	}
+	return true;
+}
+
+DialogHp(playerid, dialogid, response, listitem, const inputtext[])
+{
+	if (!response) return 1;
+	switch (dialogid - D_HP)
+	{
+		case 1: Telepon(playerid, inputtext);
+		case 5: if (!listitem) ShowPlayerDialog(playerid, D_HP, DIALOG_STYLE_MSGBOX, "Saldo", "{FFFFFF}Saldo rekeningmu: {39E58C}$125.000", "Oke", "");
+		case 8: SendClientMessage(playerid, 0x00E5FFFF, "GPS: tujuan ditandai di peta");
+	}
+	return 1;
+}
+
+// ---- telepon dan SMS, tulisannya sama dengan City Lights Roleplay ----
+Telepon(playerid, const no[])
+{
+	new b[144];
+	printf("[uji] telepon id=%d nomor=%s", playerid, no);
+	if (!strcmp(no, "02") && strlen(no))
+	{
+		SendClientMessage(playerid, 0xFFFFFFFF, "[Informasi] Anda telah berhasil memanggil polisi. Harapkan panggilan!");
+		SetTimerEx("TelpPetugas", 4000, false, "i", playerid);
+	}
+	else if (!strcmp(no, "1605") && strlen(no))
+	{
+		format(b, sizeof b, "Panggilan keluar | Nomor: %s {ffff00}| Menunggu respons dari Renbork_Medez...", no);
+		SendClientMessage(playerid, 0xFFFFFFFF, b);
+		SetTimerEx("TelpDijawab", 4000, false, "i", playerid);
+	}
+	else { SendClientMessage(playerid, 0xFF4D6DFF, "Ponsel ini di luar jangkauan"); return 1; }
+	gTelp[playerid] = 3;
+	return 1;
+}
+
+forward TelpPetugas(playerid);
+public TelpPetugas(playerid)
+{
+	if (gTelp[playerid] != 3) return 0;
+	SendClientMessage(playerid, 0xFFFFFFFF, "{FFFF00}[Panggilan]{FFFFFF} Chief Of Police Renbork_Medez menerima panggilan Anda. Tersambung!");
+	return Tersambung(playerid, "Renbork_Medez", "polisi di sini, ada apa?");
+}
+
+forward TelpDijawab(playerid);
+public TelpDijawab(playerid)
+{
+	if (gTelp[playerid] != 3) return 0;
+	SendClientMessage(playerid, 0xFFFFFFFF, "Renbork_Medez menjawab panggilan Anda");
+	return Tersambung(playerid, "Renbork_Medez", "halo, siapa ini?");
+}
+
+Tersambung(playerid, const siapa[], const ucapan[])
+{
+	new b[144];
+	gTelp[playerid] = 2;
+	format(b, sizeof b, "[Telp] %s: %s", siapa, ucapan);
+	SendClientMessage(playerid, 0xFFFF00FF, b);
+	return 1;
+}
+
+forward SmsBalas(playerid);
+public SmsBalas(playerid) return SendClientMessage(playerid, 0xFFFF00FF, "SMS: siap, aku meluncur ke sana | Pengirim: Renbork_Medez [no.1605]");
+
+// true = perintah telepon
+bool:PerintahHp(playerid, const cmd[])
+{
+	new b[144];
+	if (!strcmp(cmd, "/hp")) BukaHp(playerid);
+	else if (!strcmp(cmd, "/p"))
+	{
+		if (gTelp[playerid] != 1) return true;
+		SendClientMessage(playerid, 0xFFFFFFFF, "Anda menjawab panggilan Ismael_Cienfuegos");
+		Tersambung(playerid, "Ismael_Cienfuegos", "lagi di mana?");
+	}
+	else if (!strcmp(cmd, "/h"))
+	{
+		if (gTelp[playerid]) SendClientMessage(playerid, 0xFFFFFFFF, "Panggilan berakhir");
+		gTelp[playerid] = 0;
+	}
+	else if (!strcmp(cmd, "/togphone"))
+	{
+		gMati[playerid] = !gMati[playerid];
+		SendClientMessage(playerid, 0xFFFFFFFF, gMati[playerid] ? "Telepon terputus" : "Telepon aktif");
+	}
+	else if (!strcmp(cmd, "/ditelepon"))
+	{
+		gTelp[playerid] = 1;
+		SendClientMessage(playerid, 0xFFFFFFFF, "Panggilan masuk | Nomor: 1070470 {ffff00}| Memohon Ismael_Cienfuegos");
+		SendClientMessage(playerid, 0xFFFFFFFF, "Gunakan {32a44b}/p {FFFFFF}untuk menjawab atau {CECECE}/h {FFFFFF}untuk menolak panggilan");
+	}
+	else if (!strcmp(cmd, "/disms")) SendClientMessage(playerid, 0xFFFF00FF, "SMS: Halo, motornya masih dijual? | Pengirim: Joko_Santoso [no.5512]");
+	else if (!strcmp(cmd, "/warga")) SendClientMessage(playerid, 0xFFFFFFFF, "{FFFF00}[Tantangan]{FFFFFF} Ismael_Cienfuegos [1] Memanggil polisi. Masuk /accept [1], untuk menerima tantangan!");
+	else if (!strcmp(cmd, "/accept 1"))
+	{
+		SendClientMessage(playerid, 0xFFFFFFFF, "{FFFF00}[Panggilan]{FFFFFF} Anda berhasil menerima panggilan!");
+		Tersambung(playerid, "Ismael_Cienfuegos", "tolong, ada perampokan di toko!");
+	}
+	else if (!strcmp(cmd, "/shareloc ", false, 10)) SendClientMessage(playerid, 0x00E5FFFF, "Lokasimu dikirim");
+	else if (!strcmp(cmd, "/sms ", false, 5))
+	{
+		new i = 5;
+		while (cmd[i] > ' ') i++;
+		if (cmd[i] != ' ') return true;
+		new no[16];
+		strmid(no, cmd, 5, i, sizeof no);
+		if (strcmp(no, "1605")) { SendClientMessage(playerid, 0xFF4D6DFF, "Ponsel ini di luar jangkauan"); return true; }
+		format(b, sizeof b, "SMS: %s | Penerima: Renbork_Medez [no.%s]", cmd[i + 1], no);
+		SendClientMessage(playerid, 0xFFFF00FF, b);
+		SetTimerEx("SmsBalas", 3000, false, "i", playerid);
+	}
+	else return false;
+	return true;
+}
+
 public OnPlayerSpawn(playerid)
 {
 	printf("[uji] spawn id=%d skin=%d", playerid, GetPlayerSkin(playerid));
@@ -231,6 +448,15 @@ public OnPlayerSpawn(playerid)
 public OnPlayerText(playerid, text[])
 {
 	printf("[uji] chat id=%d teks=%s", playerid, text);
+	if (gTelp[playerid] == 2)
+	{
+		// di telepon: ucapan hanya sampai ke lawan bicara, dan dikirim balik sebagai baris [Telp]
+		new b[144], n[MAX_PLAYER_NAME + 1];
+		GetPlayerName(playerid, n, sizeof n);
+		format(b, sizeof b, "[Telp] %s: %s", n, text);
+		SendClientMessage(playerid, 0xFFFF00FF, b);
+		return 0;
+	}
 	return 1;
 }
 
@@ -293,6 +519,7 @@ public OnPlayerCommandText(playerid, cmdtext[])
 	if (!strcmp(cmdtext, "/radio")) return PlayAudioStreamForPlayer(playerid, "http://127.0.0.1:8088/radio.aac");
 	if (!strcmp(cmdtext, "/lagu")) return PlayAudioStreamForPlayer(playerid, "http://127.0.0.1:8088/lagu.m4a");
 	if (!strcmp(cmdtext, "/diam")) return StopAudioStreamForPlayer(playerid);
+	if (PerintahHp(playerid, cmdtext)) return 1;
 	if (!strcmp(cmdtext, "/beku")) { TogglePlayerControllable(playerid, false); SetTimerEx("Cair", 4000, false, "i", playerid); return 1; }
 	return 0;
 }
@@ -311,6 +538,7 @@ public Selesai(playerid)
 public OnPlayerClickPlayerTextDraw(playerid, PlayerText:playertextid)
 {
 	printf("[uji] textdraw pemain id=%d td=%d", playerid, _:playertextid);
+	if (KlikHp(playerid, playertextid)) return 1;
 	for (new i; i < 3; i++) PlayerTextDrawDestroy(playerid, gPilih[playerid][i]);
 	CancelSelectTextDraw(playerid);
 	return 1;
@@ -319,7 +547,8 @@ public OnPlayerClickPlayerTextDraw(playerid, PlayerText:playertextid)
 public OnPlayerClickTextDraw(playerid, Text:clickedid)
 {
 	printf("[uji] textdraw id=%d td=%d", playerid, _:clickedid);
-	return 1;
+	if (clickedid == Text:INVALID_TEXT_DRAW && TutupHp(playerid)) return 1;
+	return 0;
 }
 
 public OnPlayerSelectedMenuRow(playerid, row) { printf("[uji] menu id=%d baris=%d", playerid, row); return 1; }

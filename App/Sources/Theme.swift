@@ -146,6 +146,7 @@ struct TombolPendek: View {
                 .padding(.horizontal, 18).frame(height: 40)
         }
         .buttonStyle(GayaTombolKomik(jenis: jenis, kilau: false))
+        .accessibilityLabel(title)
     }
 }
 

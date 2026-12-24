@@ -52,6 +52,9 @@ struct SettingsView: View {
             NeonToggleRow(title: "Tombol SA-MP", subtitle: "TAB, ALT, F, H, Y, N, G, C, 2 di bawah radar", isOn: $settings.showKeyButtons)
             NeonToggleRow(title: "Radar", subtitle: "Peta kecil di kiri atas, ketuk untuk peta penuh", isOn: $settings.showRadar)
             NeonToggleRow(title: "Spidometer", subtitle: "Tidak tampil kalau server punya spidometer sendiri", isOn: $settings.showSpeedo)
+            NeonToggleRow(title: "HP gaya baru", subtitle: "HP CLRP dengan chat per nama dan kontak. Kalau dimatikan, HP dari server tampil seperti biasa", isOn: Binding(
+                get: { settings.hpClrp },
+                set: { settings.hpClrp = $0; if $0 { session.hp.tdBerubah() } else { session.hp.bersihkan() } }))
             geser("Ukuran tombol & HUD", value: $settings.hudScale, range: 0.7...1.4)
             geser("Kejelasan tombol", value: $settings.buttonOpacity, range: 0.3...1)
             NeonToggleRow(title: "Getar", subtitle: "Getar halus saat tombol ditekan", isOn: $settings.haptics)

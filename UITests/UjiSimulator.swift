@@ -26,6 +26,8 @@ final class UjiSimulator: XCTestCase {
     private static let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["UJI_KELUAR"] ?? "/tmp/uji-ios")
     private var app: XCUIApplication!
     private let nama = "Uji_Zayn"
+    /// Dua alamat server tes di mesin CI: alamat server resmi yang dialihkan, dan "server lain".
+    private let resmi = "31.58.143.45:7777", lain = "10.77.7.7:7777"
 
     override func setUpWithError() throws {
         continueAfterFailure = true
@@ -89,11 +91,13 @@ final class UjiSimulator: XCTestCase {
         for i in 1...kali { geser(0.5, 0.78, 0.5, 0.26, tahan: 0.1); jeda(0.7); foto("\(judul)_\(i)") }
     }
 
-    /// Gulir sampai tombol terlihat, lalu ketuk.
+    /// Gulir sampai tombol terlihat, lalu ketuk. Nama yang sama bisa ada di kepala halaman dan di bawahnya.
     private func gulirKetuk(_ label: String) -> Bool {
-        let e = tombol(label)
+        let semua = app.buttons.matching(identifier: label)
         for _ in 0..<9 {
-            if e.exists, e.isHittable, e.frame.maxY < ukuran.height - 80 { e.tap(); catat("ketuk \(label)"); return true }
+            for e in semua.allElementsBoundByIndex where e.isHittable && e.frame.minY > 50 && e.frame.maxY < ukuran.height - 80 {
+                e.tap(); catat("ketuk \(label)"); return true
+            }
             geser(0.5, 0.7, 0.5, 0.42, tahan: 0.1); jeda(0.4)
         }
         catat("TIDAK ADA: \(label)"); foto("GAGAL_\(label)"); XCTFail("tidak ada: \(label)")
@@ -104,7 +108,9 @@ final class UjiSimulator: XCTestCase {
 
     private func isi(_ kolom: XCUIElement, _ teks: String, hapus: Bool = true) {
         guard ada(kolom, "kolom isian") else { return }
-        kolom.tap(); jeda(0.8)
+        // selama papan ketik terbuka XCTest kadang salah mengira kolom tertutup: ketuk titik tengahnya
+        if kolom.isHittable && app.keyboards.count == 0 { kolom.tap() } else { titik(kolom.frame.midX, kolom.frame.midY).tap() }
+        jeda(0.8)
         if hapus, let lama = kolom.value as? String, !lama.isEmpty, lama != kolom.placeholderValue {
             kolom.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: lama.count))
         }
@@ -146,7 +152,7 @@ final class UjiSimulator: XCTestCase {
         ketuk(tombol("Internet"), "tab internet"); jeda(6); foto("server_internet")
         ketuk(tombol("Favorit"), "tab favorit"); jeda(1); foto("server_favorit")
         ketuk(tombol("Tambah server"), "tambah server"); jeda(1)
-        isi(app.textFields.element(boundBy: 0), "127.0.0.1:7777"); foto("server_tambah")
+        isi(app.textFields.element(boundBy: 0), lain); foto("server_tambah")
         isi(app.textFields.element(boundBy: 1), "Server Uji\n")
         ketuk(tombol("Simpan"), "simpan server"); jeda(4); foto("server_favorit_isi")
 
@@ -214,10 +220,10 @@ final class UjiSimulator: XCTestCase {
     private func masukServer(fotoAwal: Bool) -> Bool {
         ketuk(tombol("Server"), "tab server"); jeda(1)
         ketuk(tombol("Favorit"), "tab favorit"); jeda(3)
-        let baris = app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1:7777'")).firstMatch
+        let baris = app.buttons.matching(NSPredicate(format: "label CONTAINS '10.77.7.7:7777'")).firstMatch
         if !baris.waitForExistence(timeout: 4) {
             ketuk(tombol("Tambah server"), "tambah server"); jeda(1)
-            isi(app.textFields.element(boundBy: 0), "127.0.0.1:7777\n")
+            isi(app.textFields.element(boundBy: 0), lain + "\n")
             ketuk(tombol("Simpan"), "simpan server"); jeda(3)
         }
         ketuk(baris, "baris server uji"); jeda(3)
@@ -286,6 +292,10 @@ final class UjiSimulator: XCTestCase {
         let s = ukuran
         titik(s.width * 240 / 640, s.height * 215 / 448).tap(); jeda(1); foto("pilih_selesai")
         if tombol("Tutup").exists { ketuk(tombol("Tutup"), "tutup pilihan") }
+        // HP dari server: puluhan textdraw kecil, ikonnya harus bisa ditekan dengan jari
+        chat("/hp"); jeda(1.5); foto("hp_server")
+        titik(s.width * 454 / 640, s.height * 240 / 448).tap(); jeda(1); foto("hp_sms")
+        if tombol("Tutup").exists { ketuk(tombol("Tutup"), "tutup hp") }
 
         chat("/malam"); jeda(1.5); foto("malam"); chat("/siang")
         chat("/radio"); jeda(6); chat("/diam"); chat("/lagu"); jeda(4); chat("/diam")
@@ -294,7 +304,7 @@ final class UjiSimulator: XCTestCase {
     }
 
     func test4_Kendaraan() {
-        buka()
+        buka(["-last_server", resmi])
         guard masukDariBeranda() else { return }
         jeda(4)
         if ada(tombol("Naik dan menyetir"), "tombol naik", 6, wajib: false) { foto("dekat_mobil") }
@@ -352,15 +362,111 @@ final class UjiSimulator: XCTestCase {
         ada(tombol("Main sekarang"), "beranda sesudah main", 8)
     }
 
-    // MARK: 4. Server mati
+    // MARK: 4. HP dalam game
+
+    /// Baris daftar di HP; namanya digabung dengan keterangannya.
+    private func barisHp(_ isi: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label CONTAINS %@", isi)).firstMatch }
+
+    /// Garis beranda HP sampai layar utamanya tampil.
+    private func hpUtama() {
+        if tombol("Layar utama HP").exists { ketuk(tombol("Layar utama HP"), "ke layar utama hp") }
+        ada(tombol("Aplikasi Kontak"), "layar utama hp", 5); jeda(0.8)
+    }
+
+    private func bukaHp() -> Bool {
+        chat("/hp")
+        return ada(tombol("Aplikasi Kontak"), "HP terbuka", 8)
+    }
+
+    func test7_Hp() {
+        buka(["-last_server", resmi])
+        guard masukDariBeranda() else { return }
+        jeda(3)
+        guard bukaHp() else { return }
+        jeda(1.2); foto("hp_utama")
+
+        // kontak: halaman server dibaca, lalu tambah sendiri
+        ketuk(tombol("Aplikasi Kontak"), "app kontak"); jeda(0.8); foto("hp_kontak_kosong")
+        ketuk(tombol("Kontak di HP server"), "kontak server"); jeda(1.6); foto("hp_kontak_server")
+        ketuk(tombol("Kembali di HP"), "kembali"); jeda(0.8)
+        ketuk(tombol("Tambah kontak"), "tambah kontak"); jeda(0.8)
+        isi(app.textFields["Nama"].firstMatch, "Ibu Kos"); foto("hp_kontak_baru")
+        app.textFields["Nama"].firstMatch.typeText("\n"); jeda(0.6)
+        app.textFields["Nomor"].firstMatch.typeText("7788\n"); jeda(1.2); foto("hp_kontak")
+
+        // SMS: terkirim, dibalas, dan nomor yang tidak aktif
+        ketuk(barisHp("Renbork"), "kontak Renbork"); jeda(0.8); foto("hp_orang")
+        ketuk(tombol("Pesan"), "tulis pesan"); jeda(0.8)
+        isi(app.textFields["Ketik pesan"].firstMatch, "bang jemput di Grove ya"); foto("hp_sms_ketik")
+        ketuk(tombol("Kirim"), "kirim sms"); jeda(1.2); foto("hp_sms_terkirim")
+        ada(app.staticTexts["siap, aku meluncur ke sana"], "balasan sms", 8); foto("hp_sms_balasan")
+        ketuk(tombol("Kembali di HP"), "kembali"); jeda(0.8); hpUtama()
+        ketuk(tombol("Aplikasi Kontak"), "app kontak"); jeda(0.8)
+        ketuk(barisHp("Ibu Kos"), "kontak Ibu Kos"); jeda(0.7); ketuk(tombol("Pesan"), "tulis pesan"); jeda(0.8)
+        isi(app.textFields["Ketik pesan"].firstMatch, "bu, saya telat bayar\n"); jeda(1.5); foto("hp_sms_gagal")
+        ketuk(tombol("Kembali di HP"), "kembali"); jeda(0.8); hpUtama()
+        ketuk(tombol("Aplikasi Pesan"), "app pesan"); jeda(0.8); foto("hp_pesan"); hpUtama()
+
+        // telepon keluar sampai bicara
+        ketuk(tombol("Aplikasi Telepon"), "app telepon"); jeda(0.8)
+        for a in ["1", "6", "0", "5"] { ketuk(tombol("Angka \(a)"), "angka \(a)") }
+        foto("hp_telepon")
+        ketuk(tombol("Panggil"), "panggil"); jeda(1.5); foto("hp_memanggil")
+        if ada(app.textFields["Ketik untuk bicara"].firstMatch, "telepon tersambung", 12) {
+            jeda(0.6); foto("hp_tersambung")
+            isi(app.textFields["Ketik untuk bicara"].firstMatch, "halo bang, ini Zayn\n"); jeda(1.2); foto("hp_bicara")
+        }
+        ketuk(tombol("Tutup telepon"), "tutup telepon"); jeda(0.6); foto("hp_telepon_selesai"); jeda(2)
+        hpUtama()
+        ketuk(tombol("Aplikasi Telepon"), "app telepon"); jeda(0.6)
+        geser(0.8, 0.8, 0.8, 0.35, tahan: 0.1); jeda(0.8); foto("hp_layanan")
+        ketuk(barisHp("Polisi"), "telepon polisi"); jeda(1.5); foto("hp_polisi")
+        ada(app.staticTexts["polisi di sini, ada apa?"], "polisi menerima", 10); foto("hp_polisi_tersambung")
+        ketuk(tombol("Tutup telepon"), "tutup telepon"); jeda(2.6); hpUtama()
+
+        // aplikasi yang isinya dari server
+        ketuk(tombol("Aplikasi GPS"), "app gps"); jeda(1.5); foto("hp_gps")
+        ketuk(barisHp("Pekerjaan"), "gps pekerjaan"); jeda(0.8); hpUtama()
+        ketuk(tombol("Aplikasi Bank"), "app bank"); jeda(1.5); foto("hp_bank")
+        ketuk(barisHp("Cek saldo"), "cek saldo"); jeda(1.2); foto("hp_saldo")
+        ketuk(tombol("Oke"), "oke saldo"); jeda(0.8); hpUtama()
+        ketuk(tombol("Aplikasi Iklan"), "app iklan"); jeda(1.6); foto("hp_iklan")
+        ketuk(tombol("Halaman selanjutnya"), "iklan berikutnya", 4, wajib: false); jeda(1); foto("hp_iklan_2"); hpUtama()
+        ketuk(tombol("Aplikasi Kamera"), "app kamera"); jeda(1.5); foto("hp_kamera"); hpUtama()
+
+        // daya
+        ketuk(tombol("Tombol daya HP"), "tombol daya"); jeda(1.2); foto("hp_mati")
+        ketuk(tombol("Nyalakan"), "nyalakan"); jeda(1.2); foto("hp_nyala")
+        ketuk(tombol("Tutup HP"), "tutup hp"); jeda(1.8); foto("hp_tertutup")
+        XCTAssertFalse(tombol("Aplikasi Kontak").exists, "HP tidak tertutup")
+
+        // kabar saat HP tertutup: SMS dari nomor baru, telepon masuk, panggilan warga
+        chat("/disms"); jeda(0.8); foto("hp_kabar_sms")
+        ketuk(barisHp("motornya masih dijual"), "kabar sms", 4); jeda(1.2); foto("hp_nomor_baru")
+        ketuk(tombol("Kembali di HP"), "kembali"); jeda(0.7); ketuk(tombol("Tutup HP"), "tutup hp"); jeda(1.2)
+        chat("/ditelepon"); jeda(0.8); foto("hp_telepon_masuk")
+        ketuk(tombol("Angkat"), "angkat", 4); jeda(1.8); foto("hp_diangkat")
+        ketuk(tombol("Tutup telepon"), "tutup telepon"); jeda(3); foto("hp_sesudah_telepon")
+        chat("/warga"); jeda(0.8); foto("hp_warga")
+        ketuk(tombol("Terima"), "terima warga", 4); jeda(1.8); foto("hp_warga_diterima")
+        ketuk(tombol("Tutup telepon"), "tutup telepon"); jeda(3)
+
+        // pindah ke HP bawaan server, lalu tutup
+        guard bukaHp() else { return }
+        jeda(1); ketuk(tombol("Aplikasi HP server"), "pakai hp server"); jeda(1.2); foto("hp_server_asli")
+        ketuk(tombol("Tutup"), "tutup hp server", 4); jeda(1.5); foto("hp_server_tertutup")
+        ada(app.descendants(matching: .any)["Joystick gerak"].firstMatch, "kendali sesudah hp", 5)
+    }
+
+    // MARK: 5. Server mati
 
     func test6_ServerMati() {
         buka()
         ketuk(tombol("Server"), "tab server"); ketuk(tombol("Favorit"), "tab favorit"); jeda(1)
         ketuk(tombol("Tambah server"), "tambah server"); jeda(1)
-        isi(app.textFields.element(boundBy: 0), "127.0.0.1:7999\n")
+        isi(app.textFields.element(boundBy: 0), "10.77.7.7:7999\n")
         ketuk(tombol("Simpan"), "simpan"); jeda(3.5); foto("server_mati_baris")
-        ketuk(app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1:7999'")).firstMatch, "baris mati"); jeda(3); foto("server_mati_detail")
+        ketuk(app.buttons.matching(NSPredicate(format: "label CONTAINS '10.77.7.7:7999'")).firstMatch, "baris mati"); jeda(3); foto("server_mati_detail")
         ketuk(tombol("Masuk"), "masuk"); jeda(2)
         if tombol("Main tanpa kota").exists { ketuk(tombol("Main tanpa kota"), "main tanpa kota") }
         if ada(tombol("Sambung lagi"), "kartu gagal", 90) {

@@ -33,10 +33,19 @@ final class UpdateChecker: ObservableObject {
             // Hanya buka tautan https.
             var safe = info
             if safe.url?.scheme != "https" { safe.url = nil }
-            available = build > AppInfo.build ? safe : nil
+            available = Self.lebihBaru(info.versionName, build, dari: AppInfo.version, AppInfo.build) ? safe : nil
         } catch {
             checked = true
             lastError = error.localizedDescription
+        }
+    }
+
+    /// Nomor versi dibandingkan dulu (0.14.0 > 0.13.0); nomor build hanya penentu kalau versinya sama.
+    nonisolated static func lebihBaru(_ versi: String, _ build: Int, dari kini: String, _ buildKini: Int) -> Bool {
+        switch versi.compare(kini, options: .numeric) {
+        case .orderedDescending: return true
+        case .orderedAscending: return false
+        case .orderedSame: return build > buildKini
         }
     }
 }

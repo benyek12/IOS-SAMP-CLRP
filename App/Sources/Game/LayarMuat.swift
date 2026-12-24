@@ -161,7 +161,8 @@ enum Alasan {
         if t.contains("penuh") { return "Server sedang penuh" }
         if t.contains("ditolak server") { return "Server menolak sambungan" }
         if t.contains("tidak merespons") || t.contains("timeout") { return "Server tidak merespons" }
-        return teks
+        if t.contains("tidak menjawab") { return "Server tidak menjawab" }
+        return teks.prefix(1).uppercased() + teks.dropFirst()
     }
 
     static func saran(_ teks: String) -> String {
@@ -175,6 +176,7 @@ enum Alasan {
         if t.contains("memutus sambungan") {
             return "Kalau tadi kamu keluar atau game-mu tertutup, akunmu mungkin masih dianggap online di server. Tunggu sekitar 1 menit, lalu sambung lagi."
         }
+        if t.contains("tidak menjawab") { return "Server mungkin sedang mati. Periksa koneksi internetmu, lalu sambung lagi." }
         if t.contains("terputus") || t.contains("timeout") || t.contains("tidak merespons") { return "Periksa koneksi internet, lalu sambung lagi." }
         if t.contains("ditolak") { return "Tunggu sebentar, lalu coba sambung lagi. Kalau terus gagal, hubungi admin server." }
         if t.contains("alamat") { return "Periksa alamat IP dan port server di aplikasi." }

@@ -25,7 +25,7 @@ struct GameView: View {
     var body: some View {
         ZStack {
             latar.zIndex(0)
-            TextDrawLayer(items: session.textDraws, pilih: session.tdSelectColor) { session.clickTextDraw($0) }
+            TextDrawLayer(items: textDraw, pilih: session.tdSelectColor) { session.clickTextDraw($0) }
                 .ignoresSafeArea()
                 .allowsHitTesting(session.tdSelectColor != nil)
                 // saat server meminta memilih, textdraw harus di atas semua tombol lain
@@ -35,6 +35,7 @@ struct GameView: View {
             if let t = session.tewas { TewasView(keterangan: t).zIndex(2) }
             if !memuat && !session.paused { hud.ignoresSafeArea(.keyboard).zIndex(3) }
             if session.tdSelectColor != nil && session.dialog == nil && !session.paused && !memuat { tutupPilihan.zIndex(5) }
+            if session.hp.kotak != nil && !session.paused && !memuat { LapisanHp(hp: session.hp).zIndex(5.5) }
             if let d = session.dialog, !session.paused { DialogOverlay(dialog: d).id(d.nomor).zIndex(6) }
             if session.paused { MenuJeda(buka: buka, keluar: exit).zIndex(7).transition(.opacity) }
             if layar == .pemain { PanelPemain { layar = nil }.zIndex(8) }
@@ -69,6 +70,11 @@ struct GameView: View {
         .task(id: session.phase) { await tungguSiap() }
         .onChange(of: session.siap) { if $0 { selesaiMemuat() } }
         .onChange(of: session.paused) { if $0 { mengetik = false; PlayerInput.shared.reset() } }
+    }
+
+    /// Textdraw server, tanpa gambar HP server yang sudah diganti HP kita.
+    private var textDraw: [Int: TextDrawItem] {
+        session.hpSembunyi.isEmpty ? session.textDraws : session.textDraws.filter { !session.hpSembunyi.contains($0.key) }
     }
 
     // MARK: loading
@@ -176,7 +182,7 @@ struct GameView: View {
                     }
                 }
                 if !mengetik {
-                    kanan(s).frame(width: w, alignment: .topTrailing)
+                    if !session.hpBuka { kanan(s).frame(width: w, alignment: .topTrailing) }
                     if session.tdSelectColor == nil { kontrol(s).frame(width: w, height: h, alignment: .bottom) }
                     bawahTengah(w, h, s)
                     if let m = session.menu {
@@ -206,11 +212,11 @@ struct GameView: View {
             HStack(alignment: .bottom) {
                 KontrolKiri(skala: s).padding(.leading, 12).padding(.bottom, 10)
                 Spacer(minLength: 0)
-                if vehicle.inside && settings.showSpeedo && !session.spidoServer {
+                if vehicle.inside && settings.showSpeedo && !session.spidoServer && !session.hpBuka {
                     SpidoView(ukuran: 108 * s)
                     Spacer(minLength: 0)
                 }
-                KontrolKanan(skala: s).padding(.trailing, 4).padding(.bottom, 6)
+                if !session.hpBuka { KontrolKanan(skala: s).padding(.trailing, 4).padding(.bottom, 6) }
             }
             .opacity(settings.buttonOpacity)
         }
@@ -241,7 +247,7 @@ struct GameView: View {
     private var tutupPilihan: some View {
         HStack(spacing: 8) {
             TombolKunci(label: "Menu jeda", ikon: "line.3.horizontal", sisi: 38) { session.paused = true }
-            Button { session.cancelTextDrawSelect() } label: {
+            Button { session.tutupPilihan() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "xmark")
                     Text("Tutup")

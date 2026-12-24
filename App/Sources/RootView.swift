@@ -34,6 +34,8 @@ struct RootView: View {
     @State private var lanjutMain = false
     @State private var askCity = false
     @State private var showTeam = false
+    /// Papan ketik terbuka: bilah tab minggir supaya kolom yang diisi tidak tertutup.
+    @State private var mengetik = false
 
     var body: some View {
         ZStack {
@@ -83,14 +85,26 @@ struct RootView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    BottomNav(tab: tab, pilih: pindah)
+                    if !mengetik { BottomNav(tab: tab, pilih: pindah) }
                 }
+                // jam dan baterai tetap terbaca saat isi halaman digulir ke bawahnya
+                VStack(spacing: 0) {
+                    LinearGradient(stops: [.init(color: Komik.tinta.opacity(0.94), location: 0),
+                                           .init(color: Komik.tinta.opacity(0.7), location: 0.65),
+                                           .init(color: Komik.tinta.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: g.safeAreaInsets.top + 10)
+                    Spacer(minLength: 0)
+                }
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
                 Sapuan(kunci: sapu)
                 if showTeam { TeamView { showTeam = false; sapu += 1 }.zIndex(2) }
                 Ledakan(aktif: !splash)
             }
             .environment(\.safeTop, g.safeAreaInsets.top)
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in mengetik = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in mengetik = false }
     }
 
     private func pindah(_ t: Tab) {

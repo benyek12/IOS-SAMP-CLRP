@@ -124,6 +124,13 @@ final class SampSession: ObservableObject {
     @Published var dlModels = 0
     private var dlExpected = 0
 
+    /// HP dalam game (khusus City Lights Roleplay).
+    let hp = HpModel()
+    /// HP kita sedang terbuka: tombol dan status di kanan layar minggir.
+    @Published private(set) var hpBuka = false
+    /// Textdraw HP server yang sudah diganti HP kita, tidak perlu digambar.
+    @Published private(set) var hpSembunyi: Set<Int> = []
+
     let bridge = SampBridge()
     let map = MapLive()
     private var timer: Timer?
@@ -162,6 +169,7 @@ final class SampSession: ObservableObject {
         AliranSuara.shared.berhenti()
         dead = false; tewas = nil
         idSpido = []; spidoServer = false
+        hp.bersihkan()
         health = 100; armour = 0; money = 0; wanted = 0
     }
 
@@ -190,6 +198,12 @@ final class SampSession: ObservableObject {
             }
         }
         setUpLua()
+        hp.saatLayar = { [weak self] in
+            guard let self else { return }
+            if self.hpBuka != self.hp.terbuka { self.hpBuka = self.hp.terbuka }
+            if self.hpSembunyi != self.hp.sembunyi { self.hpSembunyi = self.hp.sembunyi }
+        }
+        hp.mulai(self, server: server, nick: nickname)
         phase = .connecting
         addChat("{00E5FF}Menyambung ke \(server.title) (\(server.key))...")
         dlModels = 0
@@ -224,6 +238,7 @@ final class SampSession: ObservableObject {
         if bridge.running { bridge.stop() }
         if !silent { phase = .idle }
         paused = false
+        hp.bersihkan()
         AliranSuara.shared.berhenti()
         LayarNyala.lepas("main")
     }
@@ -312,6 +327,9 @@ final class SampSession: ObservableObject {
         bridge.clickTextDraw(65535)
         tdSelectColor = nil
     }
+
+    /// Tombol Tutup saat server meminta memilih textdraw. HP yang terbuka ikut ditutup.
+    func tutupPilihan() { if hp.terbuka { hp.tutup() } else { cancelTextDrawSelect() } }
 
     func nextClass(_ delta: Int) {
         let count = max(1, bridge.classCount)
@@ -468,6 +486,7 @@ final class SampSession: ObservableObject {
             let now = Date()
             if gameTexts.contains(where: { $0.value.until <= now }) { gameTexts = gameTexts.filter { $0.value.until > now } }
             if kabar.contains(where: { $0.sampai <= now }) { kabar.removeAll { $0.sampai <= now } }
+            hp.detak()
             AliranSuara.shared.perbarui(SIMD3(pos.x, pos.y, pos.z))
             if phase == .spawned, hasPos, !spectating, !VehicleLive.shared.inside, Date().timeIntervalSince(lastLocalMove) > 1 {
                 bridge.updateFootX(pos.x, y: pos.y, z: pos.z, angle: pos.angle, health: health, armour: armour)
@@ -592,23 +611,27 @@ final class SampSession: ObservableObject {
         case .wanted: wanted = e.a
         case .setTime: hour = e.a; minute = e.b; VehicleLive.shared.hour = e.a
         case .dialog:
-            if e.style < 0 || e.eventId < 0 { dialog = nil; break }
+            if e.style < 0 || e.eventId < 0 { dialog = nil; hp.dialogDitutup(); break }
             var title = e.title as NSString, b1 = e.button1 as NSString, b2 = e.button2 as NSString, body = e.text as NSString
             var style = e.style
             guard ScriptStore.shared.host.showDialogId(Int32(e.eventId), style: Int32(style), title: &title,
                                                        button1: &b1, button2: &b2, text: &body) else { dialog = nil; break }
             style = e.style
             nomorDialog += 1
-            dialog = DialogState(id: e.eventId, nomor: nomorDialog, style: style, title: title as String, body: body as String,
-                                 button1: b1 as String, button2: b2 as String)
+            let baru = DialogState(id: e.eventId, nomor: nomorDialog, style: style, title: title as String, body: body as String,
+                                   button1: b1 as String, button2: b2 as String)
+            // HP terbuka: dialognya tampil sebagai halaman di dalam HP
+            dialog = hp.terimaDialog(baru) ? nil : baru
         case .dialogHide:
             dialog = nil
+            hp.dialogDitutup()
         case .chat:
             var rgb: UInt32 = e.color == 0 ? 0xFFFFFF : (e.color >> 8) & 0xFFFFFF
             var text = e.text as NSString
             guard ScriptStore.shared.host.serverMessageColor(&rgb, text: &text) else { break }
             let keep = e.color == 0 && rgb == 0xFFFFFF
             addChat(text as String, color: keep ? nil : (rgb << 8) | 0xFF)
+            hp.barisChat(SampText.stripColors(text as String))
         case .gameText:
             let ms = max(800, e.a)
             var text = e.text as NSString
@@ -617,13 +640,19 @@ final class SampSession: ObservableObject {
         case .scores:
             scores = e.rows.map { ScoreRow(id: $0.playerId, name: $0.name, color: $0.color, score: $0.score, ping: $0.ping) }
         case .textDrawShow:
-            if let td = e.textDraw { textDraws[td.tdId] = TextDrawItem(td); periksaSpido(td.tdId, td.text) }
+            if let td = e.textDraw {
+                let t = TextDrawItem(td)
+                textDraws[td.tdId] = t
+                periksaSpido(td.tdId, td.text)
+                hp.tdMuncul(t)
+            }
         case .textDrawHide:
             textDraws.removeValue(forKey: e.a)
             periksaSpido(e.a, nil)
+            hp.tdBerubah()
         case .textDrawText:
             textDraws[e.a]?.text = e.text
-            if textDraws[e.a] != nil { periksaSpido(e.a, e.text) }
+            if textDraws[e.a] != nil { periksaSpido(e.a, e.text); hp.tdBerubah(teks: true) }
         case .textDrawSelect:
             // dibatalkan server: client PC tetap melapor OnPlayerClickTextDraw(INVALID_TEXT_DRAW)
             if e.a == 0, tdSelectColor != nil { bridge.clickTextDraw(65535) }
@@ -642,6 +671,7 @@ final class SampSession: ObservableObject {
             addChat("{FF4D6D}" + reason)
             timer?.invalidate(); timer = nil
             phase = .disconnected(reason)
+            hp.bersihkan()
             AliranSuara.shared.berhenti()
             LayarNyala.lepas("main")
         default:

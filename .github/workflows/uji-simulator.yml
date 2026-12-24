@@ -26,6 +26,8 @@ jobs:
       - name: Buat image server
         if: steps.simpanan.outputs.cache-hit != 'true'
         run: bash tools/uji/buat-image.sh image
+      - name: Tes format SMS dan telepon
+        run: bash tools/uji/tes-hp.sh
       - name: Coba image
         if: steps.simpanan.outputs.cache-hit != 'true'
         run: |
@@ -72,7 +74,8 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: 1
           HOMEBREW_NO_INSTALL_CLEANUP: 1
         run: |
-          brew install -q qemu > "$HASIL/brew.log" 2>&1 & BREW=$!
+          # Homebrew di mesin GitHub kadang gagal memeriksa sandbox-nya sendiri: coba lagi
+          ( for i in 1 2 3 4; do brew install -q qemu && break; sleep 15; done; command -v qemu-system-x86_64 ) > "$HASIL/brew.log" 2>&1 & BREW=$!
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/lua.tgz" https://www.lua.org/ftp/lua-5.4.7.tar.gz
@@ -85,9 +88,10 @@ jobs:
           qemu-system-x86_64 --version | head -1
       - name: Server tes
         run: |
-          sudo ifconfig lo0 alias 31.58.143.45 netmask 255.255.255.255
-          bash tools/uji/jalankan-server.sh image "$HASIL/server.log"
-          python3 tools/uji/cek.py 31.58.143.45 7777
+          # alamat server resmi dan satu alamat "server lain", keduanya hanya di mesin ini
+          for a in 31.58.143.45 10.77.7.7; do sudo ifconfig lo0 alias $a netmask 255.255.255.255; done
+          ALAMAT=31.58.143.45 bash tools/uji/jalankan-server.sh image "$HASIL/server.log"
+          for a in 31.58.143.45 10.77.7.7 31.58.143.45; do python3 tools/uji/cek.py $a 7777; done
           # radio tiruan untuk PlayAudioStreamForPlayer
           python3 -c 'import math, struct, sys, wave
           w = wave.open(sys.argv[1], "wb"); w.setparams((1, 2, 44100, 0, "NONE", ""))
